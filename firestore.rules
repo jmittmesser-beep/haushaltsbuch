@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Eigene Zuordnung: welches Haushaltsbuch gehoert zu mir
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /households/{hid} {
+      function isMember() {
+        return request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/households/$(hid)).data.members;
+      }
+      allow create: if request.auth != null
+        && request.resource.data.members == [request.auth.uid];
+      allow read: if request.auth != null && request.auth.uid in resource.data.members;
+      // Mitglieder duerfen aendern; Nicht-Mitglieder (mit Code) duerfen nur sich selbst hinzufuegen
+      allow update: if request.auth != null && (
+        request.auth.uid in resource.data.members
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+            && request.resource.data.members == resource.data.members.concat([request.auth.uid]))
+      );
+      match /{col}/{docId} {
+        allow read, write: if isMember();
+      }
+    }
+  }
+}

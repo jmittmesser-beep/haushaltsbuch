@@ -281,6 +281,18 @@ dialog{border-radius:20px}
 <div id="v-konten" class="hidden">
 <section style="--c:var(--blue)"><h3>Kontostände heute</h3><div id="klist"></div>
 <p class="tools" style="margin-top:12px"><button class="btn" id="addK">Konto anlegen</button></p></section>
+<section id="syncBox" class="hidden"><h3>Gemeinsames Haushaltsbuch</h3>
+<div id="sOut"><p class="m">Melde dich an, damit deine Einträge auf allen Geräten und mit deinem Partner synchron sind.</p>
+<div class="row"><label class="f">E-Mail<input id="sMail" type="email" autocomplete="email"></label><label class="f">Passwort (mind. 6 Zeichen)<input id="sPw" type="password" autocomplete="current-password"></label></div>
+<div class="tools" style="margin-top:10px"><button class="btn" id="sLogin">Anmelden</button><button class="btn ghost" id="sReg">Neues Konto</button></div></div>
+<div id="sNoHh" class="hidden"><p class="m">Angemeldet als <b class="sWho"></b>. Lege ein gemeinsames Haushaltsbuch an oder tritt mit dem Code deines Partners bei.</p>
+<div class="tools"><button class="btn" id="sCreate">Neues Haushaltsbuch anlegen</button></div>
+<div class="tools"><input id="sCode" placeholder="Code vom Partner" autocomplete="off"><button class="btn ghost" id="sJoin">Beitreten</button></div></div>
+<div id="sIn" class="hidden"><p class="m">Angemeldet als <b class="sWho"></b> · <span id="sMembers"></span></p>
+<p class="m">Einladungscode für deinen Partner:</p><div class="tools"><input id="sMyCode" readonly><button class="btn ghost" id="sCopy">Code kopieren</button></div>
+<p class="m">Dein Partner installiert die App, legt mit „Neues Konto“ eine eigene Anmeldung an und tritt mit diesem Code bei.</p></div>
+<div class="tools" style="margin-top:8px"><button class="btn ghost hidden" id="sLogout">Abmelden</button></div>
+</section>
 <section style="--c:var(--amber)"><h3>Backup</h3><p class="m">Speichert alle Daten als Datei, z. B. in Downloads oder Google Drive. Mit „Backup laden“ holst du sie zurück, auch auf einem neuen Handy.</p>
 <div class="tools"><button class="btn" id="bak">Backup speichern</button><label class="btn ghost" style="display:inline-flex;align-items:center">Backup laden<input type="file" id="imp" accept=".json,application/json" class="hidden"></label></div><p class="m" id="lastBak"></p></section>
 <section style="--c:var(--green)"><h3>Kategorien</h3><p class="m">Ausgaben: <span id="catOut"></span></p><p class="m">Einnahmen: <span id="catIn"></span></p>
@@ -331,6 +343,7 @@ dialog{border-radius:20px}
 
 <div class="toast hidden" id="toast" role="status"><span id="tmsg"></span><button id="undo">Rückgängig</button></div>
 
+<script src="config.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -385,6 +398,59 @@ function remote(db,uid){
 }
 function status(t){$('status').textContent=t}
 
+/* ---------- Gemeinsam: Firebase ---------- */
+const FB=window.FIREBASE_CONFIG;let fb=null,unsubs=[];
+function fbStore(db,hid){
+ const base='households/'+hid,path={buch:base+'/buch',dauer:base+'/dauer',konten:base+'/konten',meta:base+'/meta'};
+ return{
+  name:'gemeinsam online',
+  async init(){
+   for(const k in loaded)loaded[k]=false;S={buch:{},dauer:{},konten:{},meta:{catOut:DEF_OUT,catIn:DEF_IN}};render();
+   for(const col of ['buch','dauer','konten'])unsubs.push(db.collection(path[col]).onSnapshot({includeMetadataChanges:true},snap=>{
+    const o={};for(const d of snap.docs)o[d.id]=d.data();S[col]=o;
+    if(!snap.metadata.fromCache&&!loaded[col]){loaded[col]=true;if(Object.values(loaded).every(Boolean))autoBook()}
+    render()},e=>status('Fehler beim Laden: '+(e?.message||e))));
+   unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN};render()}}));
+   unsubs.push(db.doc(base).onSnapshot(d=>{const n=d.data()?.members?.length||1;$('sMembers').textContent=n>1?n+' Personen im Haushaltsbuch':'noch allein im Haushaltsbuch'}));
+  },
+  set:(col,id,o)=>db.doc(path[col]+'/'+id).set(o),
+  del:(col,id)=>db.doc(path[col]+'/'+id).delete(),
+  meta:m=>db.doc(path.meta+'/einst').set(m)
+ };
+}
+function sView(v){for(const x of['sOut','sNoHh','sIn'])$(x).classList.toggle('hidden',x!==v);$('sLogout').classList.toggle('hidden',v==='sOut')}
+async function useHh(hid){unsubs.forEach(f=>f());unsubs=[];store=fbStore(fb.db,hid);$('sMyCode').value=hid;sView('sIn');await store.init()}
+async function upload(st,data){for(const col of ['buch','dauer','konten'])for(const[id,o]of Object.entries(data[col]||{}))await st.set(col,id,o);if(data.meta)await st.meta(data.meta)}
+const fbErr=e=>{const c=e?.code||'';return c.includes('wrong-password')||c.includes('invalid-credential')?'E-Mail oder Passwort falsch':c.includes('email-already')?'Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.':c.includes('weak-password')?'Passwort zu kurz (mind. 6 Zeichen)':c.includes('invalid-email')?'E-Mail ungültig':c.includes('permission')?'Kein Zugriff. Code richtig?':c.includes('not-found')?'Diesen Code gibt es nicht':(e?.message||'Fehler')};
+function loadFb(){const v='10.14.1',u=n=>`https://www.gstatic.com/firebasejs/${v}/firebase-${n}-compat.js`;
+ const one=src=>new Promise((ok,no)=>{const sc=document.createElement('script');sc.src=src;sc.onload=ok;sc.onerror=no;document.head.append(sc)});
+ return one(u('app')).then(()=>Promise.all([one(u('auth')),one(u('firestore'))]))}
+async function initFb(){
+ if(!FB||!FB.apiKey)return;
+ $('syncBox').classList.remove('hidden');
+ try{await loadFb()}catch(e){$('sOut').querySelector('.m').textContent='Sync nicht verfügbar (keine Internetverbindung). Deine Daten bleiben auf diesem Gerät.';return}
+ const app=firebase.initializeApp(FB),db=firebase.firestore();
+ try{await db.enablePersistence({synchronizeTabs:true})}catch(e){}
+ fb={auth:firebase.auth(),db};
+ fb.auth.onAuthStateChanged(async u=>{
+  for(const el of document.querySelectorAll('.sWho'))el.textContent=u?.email||'';
+  if(!u){if(store!==local){unsubs.forEach(f=>f());unsubs=[];store=local;S={buch:{},dauer:{},konten:{},meta:{catOut:DEF_OUT,catIn:DEF_IN}};local.init()}sView('sOut');return}
+  try{const d=await db.doc('users/'+u.uid).get();const hid=d.data()?.hid;if(hid)await useHh(hid);else sView('sNoHh')}catch(e){toast(fbErr(e));sView('sNoHh')}
+ });
+}
+$('sLogin').onclick=async()=>{if(!fb)return toast('Sync lädt noch …');try{await fb.auth.signInWithEmailAndPassword($('sMail').value.trim(),$('sPw').value)}catch(e){toast(fbErr(e))}};
+$('sReg').onclick=async()=>{if(!fb)return toast('Sync lädt noch …');try{await fb.auth.createUserWithEmailAndPassword($('sMail').value.trim(),$('sPw').value);toast('Konto angelegt')}catch(e){toast(fbErr(e))}};
+$('sLogout').onclick=()=>fb.auth.signOut();
+$('sCreate').onclick=async()=>{const u=fb.auth.currentUser;if(!u)return;
+ try{const ref=fb.db.collection('households').doc();await ref.set({members:[u.uid],created:today()});await fb.db.doc('users/'+u.uid).set({hid:ref.id});
+  let localData=null;try{localData=JSON.parse(localStorage.getItem('hb')||'null')}catch(e){}
+  await useHh(ref.id);
+  if(localData&&Object.keys(localData.buch||{}).length){await upload(store,localData);toast(Object.keys(localData.buch).length+' Buchungen von diesem Gerät übernommen')}
+  else toast('Haushaltsbuch angelegt')}catch(e){toast(fbErr(e))}};
+$('sJoin').onclick=async()=>{const u=fb.auth.currentUser,code=$('sCode').value.trim();if(!u||!code)return;
+ try{await fb.db.doc('households/'+code).update({members:firebase.firestore.FieldValue.arrayUnion(u.uid)});await fb.db.doc('users/'+u.uid).set({hid:code});await useHh(code);toast('Beigetreten')}catch(e){toast(fbErr(e))}};
+$('sCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('sMyCode').value);toast('Code kopiert')}catch(e){$('sMyCode').select()}};
+
 /* ---------- Daueraufträge ---------- */
 function occ(d,n){ // n-te Ausführung
  const s=parse(d.start);
@@ -434,7 +500,7 @@ function li(id,b,kind){
 function render(){
  const all=Object.values(loaded).every(Boolean);
  status(all?Object.keys(S.buch).length+' Buchungen · gespeichert '+store.name:'Lädt …');
- $('store').textContent='Deine Daten werden nur in diesem Browser auf diesem Gerät gespeichert. Speichere regelmäßig ein Backup (Reiter Konten).';
+ $('store').textContent=store===local?'Deine Daten werden nur in diesem Browser auf diesem Gerät gespeichert. Speichere regelmäßig ein Backup (Reiter Konten).':'Deine Daten werden online gespeichert und mit allen Geräten im Haushaltsbuch abgeglichen.';
  // Übersicht
  const[y,m]=month.split('-').map(Number);
  $('mname').textContent=MON[m-1]+' '+y;
@@ -610,6 +676,7 @@ $('imp').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';if(!f)return;
  try{const j=JSON.parse(await f.text());const d=j.daten||j;if(!d.buch||!d.dauer)throw 0;
   const old=JSON.parse(JSON.stringify(S));
+  if(store!==local){await upload(store,d);toast(Object.keys(d.buch).length+' Buchungen ins gemeinsame Haushaltsbuch übernommen');return}
   S={buch:d.buch||{},dauer:d.dauer||{},konten:d.konten||{},meta:d.meta||S.meta};local.save();render();
   toast(Object.keys(S.buch).length+' Buchungen geladen',()=>{S=old;local.save()});
  }catch(err){toast('Diese Datei ist kein gültiges Backup')}
@@ -698,7 +765,7 @@ const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({view,month}));
 function start(d){
  if(d?.view)show(d.view);if(d?.month)month=d.month;
- store=local;render();local.init();
+ store=local;render();local.init();initFb();
  try{navigator.storage?.persist?.()}catch(e){}
 }
 let instEv=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEv=e;$('installBtn').classList.remove('hidden')});
