@@ -277,6 +277,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <div class="kpis" id="d-kpis">
 </div>
 <section id="dsuggBox" class="hidden"><h3>Vorschläge aus deinen Buchungen</h3><p class="m">Diese Zahlungen wiederholen sich regelmäßig. Mit „Prüfen &amp; anlegen“ öffnet sich der Dauerauftrag zum Bearbeiten, erst beim Speichern wird er angelegt.</p><div id="dsugg"></div></section>
+<div class="tools" style="margin:8px 0"><button class="btn ghost" id="reScan">Alle Buchungen auf Wiederholungen prüfen</button></div>
 <div id="dgroups"></div>
 <section style="--c:var(--amber)">
 <p class="tools" style="margin-top:12px"><button class="btn" id="addD">Dauerauftrag anlegen</button></p>
@@ -721,8 +722,10 @@ function suggestions(){
  for(const b of Object.values(S.buch)){if(b.dauer||b.typ==='ueb')continue;const key=nameKey(b);if(key.length<3)continue;
   const g=groups[b.konto+'|'+b.typ+'|'+key]||(groups[b.konto+'|'+b.typ+'|'+key]={konto:b.konto||kontoNames()[0],typ:b.typ,key,items:[]});g.items.push(b)}
  const ign=ignored(),out=[];
- for(const g of Object.values(groups)){if(g.items.length<2||ign.includes(ignKey(g)))continue;
-  g.items.sort((a,b)=>a.datum.localeCompare(b.datum));
+ for(const g of Object.values(groups)){const sal=g.typ==='ein'&&g.items.some(b=>b.kat==='Gehalt');if(g.items.length<(sal?1:2)||ign.includes(ignKey(g)))continue;
+  g.items.sort((a,b)=>a.datum.localeCompare(b.datum));g.sal=sal;
+  if(sal){const last=g.items[g.items.length-1];if(Object.values(S.dauer).some(d=>(d.konto||kontoNames()[0])===g.konto&&d.typ==='ein'&&nameKey(d)===g.key))continue;
+   out.push({g,intv:'1',last,next:occ({start:last.datum,intv:'1'},1),betrag:last.betrag,n:g.items.length});continue}
   const gaps=g.items.slice(1).map((b,i)=>dayDiff(b.datum,g.items[i].datum)).sort((a,b)=>a-b),gap=gaps[Math.floor(gaps.length/2)];
   const intv=gap>=6&&gap<=8?'w':gap>=26&&gap<=35?'1':gap>=84&&gap<=97?'3':gap>=175&&gap<=190?'6':gap>=355&&gap<=375?'12':'';if(!intv)continue;
   const amts=g.items.map(b=>b.betrag).sort((a,b)=>a-b),med=amts[Math.floor(amts.length/2)];
@@ -735,15 +738,21 @@ function suggestions(){
  return out.sort((a,b)=>b.betrag-a.betrag);
 }
 function renderSugg(){
- const sg=suggestions();$('dsuggBox').classList.toggle('hidden',!sg.length);
- $('dsugg').innerHTML=sg.map((x,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(x.last.empf||x.last.kat)}</span><span class="badge">${RH[x.intv]}</span></div>
+ const sg=suggestions();$('dsuggBox').classList.toggle('hidden',!sg.length);const nsal=sg.filter(x=>x.g.sal).length;
+ $('dsugg').innerHTML=(nsal?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="salAll">Alle Gehälter monatlich anlegen (${nsal})</button></div>`:'')+sg.map((x,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(x.last.empf||x.last.kat)}</span><span class="badge">${RH[x.intv]}</span></div>
   <div class="m">${x.n}× erkannt · zuletzt ${dDE(x.last.datum)} · ${esc(x.g.konto)}</div></div><b class="num ${x.g.typ==='ein'?'in':'out'}">${x.g.typ==='ein'?'+':'−'}${fmt(x.betrag)}</b>
   <div class="tools"><button class="btn" data-sg="${i}">Prüfen &amp; anlegen</button><button class="btn ghost" data-sgx="${i}">Ignorieren</button></div></div>`).join('');
- $('dsugg').onclick=e=>{const a=e.target.closest('[data-sg]'),x=e.target.closest('[data-sgx]');
+ $('dsugg').onclick=async e=>{if(e.target.closest('#salAll')){let n=0;for(const x of sg.filter(x=>x.g.sal)){const did=uid();
+   await store.set('dauer',did,{typ:'ein',betrag:x.betrag,konto:x.g.konto,ziel:'',kat:'Gehalt',empf:x.last.empf||'',notiz:'',start:x.next,intv:'1',ende:'',bis:''});
+   const lid=Object.keys(S.buch).find(k=>S.buch[k]===x.last);if(lid)await store.set('buch',lid,{...x.last,dauer:did});n++}
+   autoBook();render();toast(n+' Gehälter als monatliche Daueraufträge angelegt. Antippen zum Bearbeiten.');return}
+  const a=e.target.closest('[data-sg]'),x=e.target.closest('[data-sgx]');
   if(a){const s=sg[+a.dataset.sg];openForm('d',null,{typ:s.g.typ,betrag:s.betrag,konto:s.g.konto,kat:s.last.kat,empf:s.last.empf,notiz:'',start:s.next,intv:s.intv});$('dTitle').textContent='Dauerauftrag prüfen & anlegen'}
   if(x){const s=sg[+x.dataset.sgx];const l=ignored();l.push(ignKey(s.g));try{localStorage.setItem('hbIgnore',JSON.stringify(l))}catch(err){}renderSugg()}};
  return sg.length;
 }
+
+$('reScan').onclick=()=>{try{localStorage.removeItem('hbIgnore')}catch(e){}const n=renderSugg();toast(n?n+' wiederkehrende Zahlungen gefunden (oben bei Vorschläge)':'Keine neuen wiederkehrenden Zahlungen gefunden');if(n)$('dsuggBox').scrollIntoView?.({behavior:'smooth'})};
 
 /* ---------- Kontoauszug-Import (PDF, läuft nur im Browser) ---------- */
 const AMT=/^([-+−]?)\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?([-+SH])?$/;
