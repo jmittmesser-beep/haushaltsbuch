@@ -193,7 +193,7 @@ dialog{border-radius:20px}
 .seg label:has(input:checked){background:var(--card);box-shadow:var(--sh)}
 .seg label:has(input:checked) span{color:var(--c)}
 .seg input:checked+span{color:var(--c)}
-.toast{border-radius:12px;background:var(--navy);color:#fff}
+.toast{border-radius:12px;width:max-content;background:var(--navy);color:#fff}
 @media(max-width:759px){
  nav{border-top:1px solid var(--line);box-shadow:none}
  nav button[aria-selected=true]{background:none;color:var(--navy)}
@@ -428,6 +428,7 @@ function status(t){$('status').textContent=t}
 
 /* ---------- Gemeinsam: Firebase ---------- */
 const FB=window.FIREBASE_CONFIG;let fb=null,unsubs=[];
+const syncErr=e=>toast('Online-Speichern fehlgeschlagen: '+(e?.message||e));
 function fbStore(db,hid){
  const base='households/'+hid,path={buch:base+'/buch',dauer:base+'/dauer',konten:base+'/konten',meta:base+'/meta'};
  return{
@@ -441,9 +442,10 @@ function fbStore(db,hid){
    unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN,iban:m.iban||{}};render()}}));
    unsubs.push(db.doc(base).onSnapshot(d=>{const n=d.data()?.members?.length||1;$('sMembers').textContent=n>1?n+' Personen im Haushaltsbuch':'noch allein im Haushaltsbuch'}));
   },
-  set:(col,id,o)=>db.doc(path[col]+'/'+id).set(o),
-  del:(col,id)=>db.doc(path[col]+'/'+id).delete(),
-  meta:m=>db.doc(path.meta+'/einst').set(m)
+  // nicht auf den Server warten: ohne Internet würde das Speichern sonst hängen
+  async set(col,id,o){S[col]={...S[col],[id]:o};db.doc(path[col]+'/'+id).set(o).catch(syncErr)},
+  async del(col,id){const c={...S[col]};delete c[id];S[col]=c;db.doc(path[col]+'/'+id).delete().catch(syncErr)},
+  async meta(m){S.meta=m;db.doc(path.meta+'/einst').set(m).catch(syncErr)}
  };
 }
 function sView(v){for(const x of['sOut','sNoHh','sIn'])$(x).classList.toggle('hidden',x!==v);$('sLogout').classList.toggle('hidden',v==='sOut')}
@@ -521,7 +523,7 @@ const sorted=()=>Object.entries(S.buch).sort((a,b)=>b[1].datum.localeCompare(a[1
 function li(id,b,kind){
  const sign=effect(b)>0?'+':effect(b)<0?'−':'';
  const cls=b.typ==='ein'?'in':b.typ==='aus'?'out':'tr';
- const sub=[dDE(b.datum),b.typ==='ueb'?b.kat:b.kat&&b.empf?b.kat:'',b.konto,b.notiz].filter(Boolean).map(esc).join(' · ');
+ const sub=[dDE(b.datum),b.typ==='ueb'?b.kat:b.kat&&b.empf?b.kat:'',b.konto,b.notiz==='Import Kontoauszug'?'':b.notiz].filter(Boolean).map(esc).join(' · ');
  return `<li data-${kind}="${esc(id)}"><i class="dot" style="--c:${color(b)}">${esc(((b.typ==='ueb'?'⇄':(b.kat||label(b)||'?')).trim()[0]||'?').toUpperCase())}</i><div><div class="t"><span class="tn">${esc(label(b))}</span>${rh(b)?'<span class="badge">'+rh(b)+'</span>':''}${b.notiz==='Import Kontoauszug'?'<span class="badge">Import</span>':''}</div><div class="m">${sub}</div></div><div class="num ${cls}">${sign}${fmt(b.betrag)}</div></li>`;
 }
 
@@ -614,7 +616,7 @@ function openForm(kind,id,preset){
  $('dTitle').textContent=(id?'':'Neuer ')+(isD?'Dauerauftrag':'Buchung')+(id?' bearbeiten':'');
  if(!id&&!isD)$('dTitle').textContent='Neue Buchung';
  $('t-'+(o.typ||'aus')).checked=true;
- $('betrag').value=o.betrag!=null?String(o.betrag).replace('.',','):'';
+ $('betrag').value=o.betrag!=null?o.betrag.toFixed(2).replace('.',','):'';
  $('datum').value=isD?(o.start||today()):(o.datum||today());
  $('lDatum').firstChild.textContent=isD?'Erste Ausführung':'Datum';
  opts($('konto'),kontoNames(),o.konto);addNewOpt();prevKonto=$('konto').value;
@@ -623,7 +625,7 @@ function openForm(kind,id,preset){
  $('empf').value=o.empf||'';$('notiz').value=o.notiz||'';
  $('optOnce').hidden=$('optOnce').disabled=isD;
  $('intv').value=isD?(o.intv||'1'):'';$('ende').value=o.ende||'';$('naechst').value='';
- $('dauerBox').classList.toggle('hidden',!isD&&!!id&&!!o.dauer);
+ $('dauerBox').classList.toggle('hidden',!isD&&!!id&&!!S.dauer[o.dauer]);
  syncIntv();
  $('del').classList.toggle('hidden',!id);
  sync();
@@ -664,7 +666,7 @@ $('frm').addEventListener('submit',async e=>{
    await store.set('dauer',(kind==='d'&&id)||uid(),d);
   }else{
    const b={...o,datum:$('datum').value||today()};
-   if(id&&S.buch[id]?.dauer)b.dauer=S.buch[id].dauer;
+   if(id&&S.dauer[S.buch[id]?.dauer])b.dauer=S.buch[id].dauer;
    let nd=null;
    if(id&&$('intv').value&&!b.dauer){const did=uid();nd=did;b.dauer=did;
     await store.set('dauer',did,{...o,notiz:o.notiz==='Import Kontoauszug'?'':o.notiz,start:$('naechst').value||occ({start:b.datum,intv:$('intv').value},1),intv:$('intv').value,ende:$('ende').value||'',bis:''})}
@@ -761,17 +763,17 @@ function renderSugg(){
  $('dsugg').innerHTML=(nsal?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="salAll">Alle Gehälter monatlich anlegen (${nsal})</button></div>`:'')+sg.map((x,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(x.last.empf||x.last.kat)}</span><span class="badge">${RH[x.intv]}</span></div>
   <div class="m">${x.n}× erkannt · zuletzt ${dDE(x.last.datum)} · ${esc(x.g.konto)}</div></div><b class="num ${x.g.typ==='ein'?'in':'out'}">${x.g.typ==='ein'?'+':'−'}${fmt(x.betrag)}</b>
   <div class="tools"><button class="btn" data-sg="${i}">Prüfen &amp; anlegen</button><button class="btn ghost" data-sgx="${i}">Ignorieren</button></div></div>`).join('');
- $('dsugg').onclick=async e=>{if(e.target.closest('#salAll')){let n=0;for(const x of sg.filter(x=>x.g.sal)){const did=uid();
+ $('dsugg').onclick=async e=>{if(e.target.closest('#salAll')){e.target.closest('#salAll').disabled=true;let n=0;const ids=new Map(Object.entries(S.buch).map(([k,b])=>[b,k]));for(const x of sg.filter(x=>x.g.sal)){const did=uid();
    await store.set('dauer',did,{typ:'ein',betrag:x.betrag,konto:x.g.konto,ziel:'',kat:'Gehalt',empf:x.last.empf||'',notiz:'',start:x.next,intv:'1',ende:'',bis:''});
-   const lid=Object.keys(S.buch).find(k=>S.buch[k]===x.last);if(lid)await store.set('buch',lid,{...x.last,dauer:did});n++}
-   autoBook();render();toast(n+' Gehälter als monatliche Daueraufträge angelegt. Antippen zum Bearbeiten.');return}
+   const lid=ids.get(x.last);if(lid)await store.set('buch',lid,{...x.last,dauer:did});n++}
+   autoBook();render();toast((n===1?'1 Gehalt als monatlichen Dauerauftrag':n+' Gehälter als monatliche Daueraufträge')+' angelegt. Antippen zum Bearbeiten.');return}
   const a=e.target.closest('[data-sg]'),x=e.target.closest('[data-sgx]');
   if(a){const s=sg[+a.dataset.sg];openForm('d',null,{typ:s.g.typ,betrag:s.betrag,konto:s.g.konto,kat:s.last.kat,empf:s.last.empf,notiz:'',start:s.next,intv:s.intv});$('dTitle').textContent='Dauerauftrag prüfen & anlegen'}
   if(x){const s=sg[+x.dataset.sgx];const l=ignored();l.push(ignKey(s.g));try{localStorage.setItem('hbIgnore',JSON.stringify(l))}catch(err){}renderSugg()}};
  return sg.length;
 }
 
-$('reScan').onclick=()=>{try{localStorage.removeItem('hbIgnore')}catch(e){}const n=renderSugg();toast(n?n+' wiederkehrende Zahlungen gefunden (oben bei Vorschläge)':'Keine neuen wiederkehrenden Zahlungen gefunden');if(n)$('dsuggBox').scrollIntoView?.({behavior:'smooth'})};
+$('reScan').onclick=()=>{try{localStorage.removeItem('hbIgnore')}catch(e){}const n=renderSugg();toast(n?n+(n===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' gefunden (oben bei Vorschläge)':'Keine neuen wiederkehrenden Zahlungen gefunden');if(n)$('dsuggBox').scrollIntoView?.({behavior:'smooth'})};
 
 /* ---------- Kontoauszug-Import (PDF, läuft nur im Browser) ---------- */
 const AMT=/^([-+−]?)\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?([-+SH])?$/;
@@ -833,9 +835,14 @@ function hashId(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeA
 const dayDiff=(a,b)=>Math.abs((parse(a)-parse(b))/864e5);
 let imp=null;
 let seen=new Set();
+// x.c zählt gleiche Buchungen innerhalb eines Auszugs, damit keine verloren geht
+const impKey=(x,k)=>k+'|'+x.datum+'|'+x.betrag+'|'+x.desc+'|'+(x.c||0);
+const impId=(x,k)=>hashId(k+x.datum+x.betrag+x.desc+(x.c?'#'+x.c:''));
 function isDup(x,konto){
+ if(S.buch[impId(x,konto)])return 'schon importiert';
+ if(Object.entries(S.buch).some(([id,b])=>id.startsWith('d_')&&(b.konto||kontoNames()[0])===konto&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=5&&nameKey(b).length>2&&nameKey(b)===nameKey(x)))return 'schon als Dauerauftrag gebucht?';
  if(Object.values(S.buch).some(b=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3))return 'schon vorhanden?';
- const k=konto+'|'+x.datum+'|'+x.betrag+'|'+x.desc;if(seen.has(k))return 'doppelt in den PDFs';
+ if(seen.has(impKey(x,konto)))return 'doppelt in den PDFs';
  return ''}
 function renderImp(){
  const cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;let n=0;seen=new Set();
@@ -843,7 +850,7 @@ function renderImp(){
   const names=[...new Set([...kontoNames(),f.konto])];
   const head=`<div class="ifile"><b>${esc(f.name)}</b><span class="m">${[f.bank,f.iban&&('IBAN …'+f.iban.slice(-4)),f.tx.length+' Buchungen'].filter(Boolean).map(esc).join(' · ')}</span>
    <label class="f">Konto<select class="ikonto" data-f="${fi}">${names.map(k=>`<option${k===f.konto?' selected':''}>${esc(k)}</option>`).join('')}<option value="__new">+ Neues Konto anlegen …</option></select></label></div>`;
-  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto);if(x.on===undefined)x.on=!d;if(x.on){n++;seen.add(f.konto+'|'+x.datum+'|'+x.betrag+'|'+x.desc)}
+  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto);if(x.on===undefined)x.on=!d;if(x.on){n++;seen.add(impKey(x,f.konto))}
    return `<div class="ir${x.on?'':' off'}" data-f="${fi}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">'+d+'</b>':''}</div>
    <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
    <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
@@ -863,7 +870,8 @@ $('impFile').onchange=async e=>{const files=[...e.target.files];e.target.value='
  let lib;try{toast(files.length>1?files.length+' Kontoauszüge werden gelesen …':'Kontoauszug wird gelesen …');lib=await loadPdfJs()}catch(err){return toast('PDF-Leser konnte nicht geladen werden (Internet nötig)')}
  const map=S.meta.iban||{},names=kontoNames(),out=[],bad=[];
  for(const file of files){try{const r=parseStatement(await pdfLines(new Uint8Array(await file.arrayBuffer()),lib));
-   r.name=file.name;r.konto=map[r.iban]||(r.bank==='DKB'?names.find(n=>/dkb/i.test(n)):r.bank==='Volksbank'?names.find(n=>/volksbank|giro/i.test(n)):'')||names[0];
+   r.name=file.name;r.konto=map[r.iban]||(r.bank==='DKB'?names.find(n=>/dkb/i.test(n)):r.bank==='Volksbank'?names.find(n=>/volksbank/i.test(n))||names.find(n=>/giro/i.test(n)&&!/dkb/i.test(n)):'')||(r.bank==='DKB'?'DKB':r.bank==='Volksbank'?'Volksbank':names[0]);
+   {const c={};for(const x of r.tx){const k=x.datum+x.betrag+x.sign+x.desc;x.c=c[k]=(c[k]??-1)+1}}
    r.tx.sort((a,b)=>a.datum.localeCompare(b.datum));out.push(r)}catch(err){bad.push(file.name)}}
  if(!out.length)return toast('Diese PDF-Datei konnte nicht gelesen werden');
  imp={files:out};
@@ -873,10 +881,10 @@ $('impFile').onchange=async e=>{const files=[...e.target.files];e.target.value='
 $('impCancel').onclick=()=>$('impdlg').close();
 $('impfrm').addEventListener('submit',async e=>{e.preventDefault();let n=0;const per={};
  try{for(const f of imp.files){for(const x of f.tx){if(!x.on)continue;
-    await store.set('buch',hashId(f.konto+x.datum+x.betrag+x.desc),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto:f.konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++;per[f.konto]=(per[f.konto]||0)+1}}
+    await store.set('buch',impId(x,f.konto),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto:f.konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++;per[f.konto]=(per[f.konto]||0)+1}}
   const ib={...(S.meta.iban||{})};let ch=false;for(const f of imp.files)if(f.iban&&ib[f.iban]!==f.konto){ib[f.iban]=f.konto;ch=true}
   if(ch){const m={...S.meta,iban:ib};await store.meta(m);S.meta=m}
-  $('impdlg').close();render();{const ns=renderSugg();toast(n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', ')+(ns?' · '+ns+' wiederkehrende Zahlungen erkannt (Reiter Dauer)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
+  $('impdlg').close();render();{const ns=renderSugg();toast(n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', ')+(ns?' · '+ns+(ns===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' erkannt (Reiter Dauer)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
 
 /* ---------- Berichte ---------- */
 const QN=['1. Quartal','2. Quartal','3. Quartal','4. Quartal'];
