@@ -226,6 +226,7 @@ dialog{border-radius:20px}
 .ir input[type=checkbox]{width:22px;height:22px;min-height:0;margin-top:10px}
 .ib2{display:grid;gap:4px}.ib2 input,.ib2 select,.ia select{min-height:38px;padding:4px 8px;font-size:15px}
 .ia{display:grid;gap:4px;justify-items:end}
+.ifile{display:grid;gap:6px;padding:12px 0 6px;margin-top:6px;border-top:2px solid var(--ink)}.ifile:first-child{margin-top:0}
 dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -266,8 +267,8 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <select id="fMon" aria-label="Zeitraum"></select>
 </div>
 <ul class="list" id="all"></ul>
-<div class="tools" style="margin-top:16px"><button class="btn" id="impBtn">Kontoauszug (PDF) importieren</button><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
-<input type="file" id="impFile" accept="application/pdf,.pdf" class="hidden">
+<div class="tools" style="margin-top:16px"><button class="btn" id="impBtn">Kontoauszüge (PDF) importieren</button><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
+<input type="file" id="impFile" accept="application/pdf,.pdf" multiple class="hidden">
 <p class="m">Der Kontoauszug wird nur auf deinem Gerät gelesen und nirgends hochgeladen. Übernommen werden nur die Buchungen, die du bestätigst.</p>
 </div>
 
@@ -353,7 +354,6 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <dialog id="impdlg"><form id="impfrm" method="dialog">
 <h2>Kontoauszug importieren</h2>
 <p class="m" id="impInfo"></p>
-<label class="f">In dieses Konto eintragen<select id="impKonto"></select></label>
 <div id="impList" class="implist"></div>
 <div class="acts"><button type="button" class="btn ghost" id="impCancel">Abbrechen</button><button class="btn" id="impOk">Übernehmen</button></div>
 </form></dialog>
@@ -667,7 +667,7 @@ $('kfrm').addEventListener('submit',async e=>{e.preventDefault();const name=$('k
  const old=kedit&&S.konten[kedit]?.name;
  if(!kedit&&!Object.keys(S.konten).length)for(const k of kontoNames())if(k!==name)await store.set('konten',uid(),{name:k,start:0});
  await store.set('konten',kedit||uid(),{name,start:isFinite(s)?s:0});
- if(kImp){kImp=false;if(![...$('impKonto').options].some(o=>o.value===name))$('impKonto').querySelector('[value="__new"]').insertAdjacentHTML('beforebegin','<option>'+esc(name)+'</option>');$('impKonto').value=name;for(const x of imp.tx)delete x.on;renderImp()}
+ if(kImp!==false){const f=imp.files[kImp];kImp=false;f.konto=name;for(const x of f.tx)delete x.on;renderImp()}
  if(kFromForm){kFromForm=false;if(![...$('konto').options].some(o=>o.value===name))$('konto').querySelector('[value="__new"]').insertAdjacentHTML('beforebegin','<option>'+esc(name)+'</option>');$('konto').value=name;prevKonto=name;sync()}
  if(old&&old!==name)for(const[id,b]of Object.entries(S.buch))if(b.konto===old||b.ziel===old)await store.set('buch',id,{...b,konto:b.konto===old?name:b.konto,ziel:b.ziel===old?name:b.ziel});
  $('kdlg').close();render()});
@@ -760,37 +760,51 @@ function parseStatement(rows){
 function hashId(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return 'imp_'+(h>>>0).toString(36)}
 const dayDiff=(a,b)=>Math.abs((parse(a)-parse(b))/864e5);
 let imp=null;
-function isDup(x,konto){return Object.entries(S.buch).find(([id,b])=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3)}
+let seen=new Set();
+function isDup(x,konto){
+ if(Object.values(S.buch).some(b=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3))return 'schon vorhanden?';
+ const k=konto+'|'+x.datum+'|'+x.betrag+'|'+x.desc;if(seen.has(k))return 'doppelt in den PDFs';
+ return ''}
 function renderImp(){
- const konto=$('impKonto').value,cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;
- let n=0;
- $('impList').innerHTML=imp.tx.map((x,i)=>{const d=isDup(x,konto);x.dup=!!d;if(x.on===undefined)x.on=!d;if(x.on)n++;
-  return `<div class="ir${x.on?'':' off'}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">schon vorhanden?</b>':''}</div>
-  <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
-  <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
+ const cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;let n=0;seen=new Set();
+ const html=imp.files.map((f,fi)=>{
+  const names=[...new Set([...kontoNames(),f.konto])];
+  const head=`<div class="ifile"><b>${esc(f.name)}</b><span class="m">${[f.bank,f.iban&&('IBAN …'+f.iban.slice(-4)),f.tx.length+' Buchungen'].filter(Boolean).map(esc).join(' · ')}</span>
+   <label class="f">Konto<select class="ikonto" data-f="${fi}">${names.map(k=>`<option${k===f.konto?' selected':''}>${esc(k)}</option>`).join('')}<option value="__new">+ Neues Konto anlegen …</option></select></label></div>`;
+  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto);if(x.on===undefined)x.on=!d;if(x.on){n++;seen.add(f.konto+'|'+x.datum+'|'+x.betrag+'|'+x.desc)}
+   return `<div class="ir${x.on?'':' off'}" data-f="${fi}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">'+d+'</b>':''}</div>
+   <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
+   <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
+  return head+rows}).join('');
+ $('impList').innerHTML=html;
  $('impOk').textContent=n+' Buchungen übernehmen';$('impOk').disabled=!n;
 }
-$('impList').addEventListener('input',e=>{const r=e.target.closest('.ir');if(!r)return;const x=imp.tx[+r.dataset.i];
- if(e.target.classList.contains('ion')){x.on=e.target.checked;renderImp()}
- else if(e.target.classList.contains('idesc'))x.empf=e.target.value;
- else if(e.target.classList.contains('ikat'))x.kat=e.target.value;
- else if(e.target.classList.contains('ityp')){x.sign=e.target.value;x.kat=(x.sign==='ein'?S.meta.catIn:S.meta.catOut)[0];renderImp()}});
-$('impKonto').addEventListener('change',()=>{if($('impKonto').value==='__new'){$('impKonto').value=kontoNames()[0];kImp=true;openK(null);return}for(const x of imp.tx)delete x.on;renderImp()});
+$('impList').addEventListener('input',e=>{const t=e.target;
+ if(t.classList.contains('ikonto')){const f=imp.files[+t.dataset.f];if(t.value==='__new'){t.value=f.konto;kImp=+t.dataset.f;openK(null);return}f.konto=t.value;for(const x of f.tx)delete x.on;renderImp();return}
+ const r=t.closest('.ir');if(!r)return;const x=imp.files[+r.dataset.f].tx[+r.dataset.i];
+ if(t.classList.contains('ion')){x.on=t.checked;renderImp()}
+ else if(t.classList.contains('idesc'))x.empf=t.value;
+ else if(t.classList.contains('ikat'))x.kat=t.value;
+ else if(t.classList.contains('ityp')){x.sign=t.value;x.kat=(x.sign==='ein'?S.meta.catIn:S.meta.catOut)[0];renderImp()}});
 $('impBtn').onclick=()=>$('impFile').click();
-$('impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
- let lib;try{toast('Kontoauszug wird gelesen …');lib=await loadPdfJs()}catch(err){return toast('PDF-Leser konnte nicht geladen werden (Internet nötig)')}
- try{const rows=await pdfLines(new Uint8Array(await f.arrayBuffer()),lib);imp=parseStatement(rows)}catch(err){return toast('Diese PDF-Datei konnte nicht gelesen werden')}
- const map=S.meta.iban||{},names=kontoNames();
- const guess=map[imp.iban]||(imp.bank==='DKB'?names.find(n=>/dkb/i.test(n)):imp.bank==='Volksbank'?names.find(n=>/volksbank|giro/i.test(n)):'')||names[0];
- $('impKonto').innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="__new">+ Neues Konto anlegen …</option>';$('impKonto').value=guess;
- $('impInfo').textContent=[imp.bank&&('Bank: '+imp.bank),imp.iban&&('IBAN …'+imp.iban.slice(-4)),imp.tx.length+' Buchungen erkannt'].filter(Boolean).join(' · ');
+$('impFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';if(!files.length)return;
+ let lib;try{toast(files.length>1?files.length+' Kontoauszüge werden gelesen …':'Kontoauszug wird gelesen …');lib=await loadPdfJs()}catch(err){return toast('PDF-Leser konnte nicht geladen werden (Internet nötig)')}
+ const map=S.meta.iban||{},names=kontoNames(),out=[],bad=[];
+ for(const file of files){try{const r=parseStatement(await pdfLines(new Uint8Array(await file.arrayBuffer()),lib));
+   r.name=file.name;r.konto=map[r.iban]||(r.bank==='DKB'?names.find(n=>/dkb/i.test(n)):r.bank==='Volksbank'?names.find(n=>/volksbank|giro/i.test(n)):'')||names[0];
+   r.tx.sort((a,b)=>a.datum.localeCompare(b.datum));out.push(r)}catch(err){bad.push(file.name)}}
+ if(!out.length)return toast('Diese PDF-Datei konnte nicht gelesen werden');
+ imp={files:out};
+ const total=out.reduce((s,f)=>s+f.tx.length,0);
+ $('impInfo').textContent=out.length+(out.length>1?' Kontoauszüge':' Kontoauszug')+' · '+total+' Buchungen erkannt'+(bad.length?' · nicht lesbar: '+bad.join(', '):'');
  renderImp();$('impdlg').showModal()};
 $('impCancel').onclick=()=>$('impdlg').close();
-$('impfrm').addEventListener('submit',async e=>{e.preventDefault();const konto=$('impKonto').value;let n=0;
- try{for(const x of imp.tx){if(!x.on)continue;
-   await store.set('buch',hashId(konto+x.datum+x.betrag+x.desc),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++}
-  if(imp.iban&&(S.meta.iban||{})[imp.iban]!==konto){const m={...S.meta,iban:{...(S.meta.iban||{}),[imp.iban]:konto}};await store.meta(m);S.meta=m}
-  $('impdlg').close();render();toast(n+' Buchungen ins Konto „'+konto+'“ übernommen')}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
+$('impfrm').addEventListener('submit',async e=>{e.preventDefault();let n=0;const per={};
+ try{for(const f of imp.files){for(const x of f.tx){if(!x.on)continue;
+    await store.set('buch',hashId(f.konto+x.datum+x.betrag+x.desc),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto:f.konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++;per[f.konto]=(per[f.konto]||0)+1}}
+  const ib={...(S.meta.iban||{})};let ch=false;for(const f of imp.files)if(f.iban&&ib[f.iban]!==f.konto){ib[f.iban]=f.konto;ch=true}
+  if(ch){const m={...S.meta,iban:ib};await store.meta(m);S.meta=m}
+  $('impdlg').close();render();toast(n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', '))}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
 
 /* ---------- Berichte ---------- */
 const QN=['1. Quartal','2. Quartal','3. Quartal','4. Quartal'];
