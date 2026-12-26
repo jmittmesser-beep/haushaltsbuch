@@ -220,6 +220,13 @@ dialog{border-radius:20px}
  main{padding-inline:12px}
  section{padding:14px 12px 10px}
 }
+.implist{display:grid;gap:2px;max-height:55dvh;overflow:auto;margin:0 -4px;padding:0 4px}
+.ir{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}
+.ir.off{opacity:.5}
+.ir input[type=checkbox]{width:22px;height:22px;min-height:0;margin-top:10px}
+.ib2{display:grid;gap:4px}.ib2 input,.ib2 select,.ia select{min-height:38px;padding:4px 8px;font-size:15px}
+.ia{display:grid;gap:4px;justify-items:end}
+dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -259,7 +266,9 @@ dialog{border-radius:20px}
 <select id="fMon" aria-label="Zeitraum"></select>
 </div>
 <ul class="list" id="all"></ul>
-<div class="tools" style="margin-top:16px"><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
+<div class="tools" style="margin-top:16px"><button class="btn" id="impBtn">Kontoauszug (PDF) importieren</button><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
+<input type="file" id="impFile" accept="application/pdf,.pdf" class="hidden">
+<p class="m">Der Kontoauszug wird nur auf deinem Gerät gelesen und nirgends hochgeladen. Übernommen werden nur die Buchungen, die du bestätigst.</p>
 </div>
 
 <div id="v-dauer" class="hidden">
@@ -341,6 +350,13 @@ dialog{border-radius:20px}
 <div class="acts"><button type="button" class="btn danger" id="kdel">Löschen</button><button type="button" class="btn ghost" id="kcancel">Abbrechen</button><button class="btn">Speichern</button></div>
 </form></dialog>
 
+<dialog id="impdlg"><form id="impfrm" method="dialog">
+<h2>Kontoauszug importieren</h2>
+<p class="m" id="impInfo"></p>
+<label class="f">In dieses Konto eintragen<select id="impKonto"></select></label>
+<div id="impList" class="implist"></div>
+<div class="acts"><button type="button" class="btn ghost" id="impCancel">Abbrechen</button><button class="btn" id="impOk">Übernehmen</button></div>
+</form></dialog>
 <div class="toast hidden" id="toast" role="status"><span id="tmsg"></span><button id="undo">Rückgängig</button></div>
 
 <script src="config.js"></script>
@@ -410,7 +426,7 @@ function fbStore(db,hid){
     const o={};for(const d of snap.docs)o[d.id]=d.data();S[col]=o;
     if(!snap.metadata.fromCache&&!loaded[col]){loaded[col]=true;if(Object.values(loaded).every(Boolean))autoBook()}
     render()},e=>status('Fehler beim Laden: '+(e?.message||e))));
-   unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN};render()}}));
+   unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN,iban:m.iban||{}};render()}}));
    unsubs.push(db.doc(base).onSnapshot(d=>{const n=d.data()?.members?.length||1;$('sMembers').textContent=n>1?n+' Personen im Haushaltsbuch':'noch allein im Haushaltsbuch'}));
   },
   set:(col,id,o)=>db.doc(path[col]+'/'+id).set(o),
@@ -591,7 +607,7 @@ function openForm(kind,id,preset){
  if(!$('dlg').open)$('dlg').showModal();
  if(!id)$('betrag').focus();
 }
-let prevKonto='',kFromForm=false;
+let prevKonto='',kFromForm=false,kImp=false;
 function addNewOpt(){$('konto').insertAdjacentHTML('beforeend','<option value="__new">+ Neues Konto anlegen …</option>')}
 $('konto').addEventListener('change',()=>{if($('konto').value==='__new'){$('konto').value=prevKonto;kFromForm=true;openK(null)}else prevKonto=$('konto').value});
 for(const i of['t-ein','t-aus','t-ueb','konto','ziel'])$(i).addEventListener('change',sync);
@@ -646,16 +662,17 @@ $('del').onclick=async()=>{
 /* ---------- Konten ---------- */
 let kedit=null;
 function openK(id){kedit=id;const k=id?S.konten[id]:{};$('kTitle').textContent=id?'Konto bearbeiten':'Neues Konto';$('kname').value=k.name||'';$('kstart').value=k.start?String(k.start).replace('.',','):'';$('kdel').classList.toggle('hidden',!id);$('kdlg').showModal()}
-$('addK').onclick=()=>openK(null);$('kcancel').onclick=()=>{kFromForm=false;$('kdlg').close()};
+$('addK').onclick=()=>openK(null);$('kcancel').onclick=()=>{kFromForm=false;kImp=false;$('kdlg').close()};
 $('kfrm').addEventListener('submit',async e=>{e.preventDefault();const name=$('kname').value.trim();if(!name)return;const s=num($('kstart').value);
  const old=kedit&&S.konten[kedit]?.name;
  if(!kedit&&!Object.keys(S.konten).length)for(const k of kontoNames())if(k!==name)await store.set('konten',uid(),{name:k,start:0});
  await store.set('konten',kedit||uid(),{name,start:isFinite(s)?s:0});
+ if(kImp){kImp=false;if(![...$('impKonto').options].some(o=>o.value===name))$('impKonto').querySelector('[value="__new"]').insertAdjacentHTML('beforebegin','<option>'+esc(name)+'</option>');$('impKonto').value=name;for(const x of imp.tx)delete x.on;renderImp()}
  if(kFromForm){kFromForm=false;if(![...$('konto').options].some(o=>o.value===name))$('konto').querySelector('[value="__new"]').insertAdjacentHTML('beforebegin','<option>'+esc(name)+'</option>');$('konto').value=name;prevKonto=name;sync()}
  if(old&&old!==name)for(const[id,b]of Object.entries(S.buch))if(b.konto===old||b.ziel===old)await store.set('buch',id,{...b,konto:b.konto===old?name:b.konto,ziel:b.ziel===old?name:b.ziel});
  $('kdlg').close();render()});
 $('kdel').onclick=async()=>{const id=kedit,o=S.konten[id];await store.del('konten',id);$('kdlg').close();render();toast('Konto gelöscht',()=>store.set('konten',id,o))};
-$('addCat').onclick=async()=>{const n=$('newCat').value.trim();if(!n)return;const m={catOut:[...S.meta.catOut],catIn:[...S.meta.catIn]};const l=$('newCatT').value==='ein'?m.catIn:m.catOut;if(!l.includes(n))l.push(n);await store.meta(m);S.meta=m;$('newCat').value='';render()};
+$('addCat').onclick=async()=>{const n=$('newCat').value.trim();if(!n)return;const m={...S.meta,catOut:[...S.meta.catOut],catIn:[...S.meta.catIn]};const l=$('newCatT').value==='ein'?m.catIn:m.catOut;if(!l.includes(n))l.push(n);await store.meta(m);S.meta=m;$('newCat').value='';render()};
 
 /* ---------- CSV ---------- */
 $('csv').onclick=async()=>{
@@ -683,6 +700,97 @@ $('imp').onchange=async e=>{
 };
 function showBak(){let d='';try{d=localStorage.getItem('hbBak')||''}catch(e){}$('lastBak').textContent=d?'Letztes Backup: '+dDE(d):'Noch kein Backup gespeichert.'}
 showBak();
+
+/* ---------- Kontoauszug-Import (PDF, läuft nur im Browser) ---------- */
+const AMT=/^([-+−]?)\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?([-+SH])?$/;
+const DATE=/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})?$/;
+const SKIP=/kontostand|saldo|übertrag|uebertrag|summe|zwischensumme|neuer stand|alter stand|seite \d|blatt \d/i;
+const KAT=[[/rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|bäckerei|baeckerei|metzgerei|dm-drogerie|rossmann/i,'Lebensmittel'],[/miete|vermiet|hausgeld|nebenkosten/i,'Miete & Wohnen'],[/stadtwerke|strom|gas\b|e\.on|eon |vattenfall|enbw|mvv/i,'Strom & Gas'],[/versicherung|huk|allianz|axa|ergo|devk|r\+v|generali|signal iduna/i,'Versicherungen'],[/tankstelle|aral|shell|esso|jet |total|deutsche bahn|db vertrieb|rnv|vrn|parken|kfz/i,'Auto & Mobilität'],[/telekom|vodafone|o2|telefonica|1&1|congstar|unitymedia/i,'Telefon & Internet'],[/netflix|spotify|disney|prime|apple\.com|google|youtube|dazn|sky /i,'Abos'],[/apotheke|arzt|zahnarzt|klinik|praxis/i,'Gesundheit'],[/zalando|h&m|c&a|primark|deichmann|kleid/i,'Kleidung'],[/restaurant|kino|lieferando|mcdonald|burger|pizza|bar |café|cafe/i,'Freizeit'],[/sparplan|depot|sparen|tagesgeld/i,'Sparen']];
+const KAT_IN=[[/gehalt|lohn|bezüge|bezuege/i,'Gehalt'],[/kindergeld|familienkasse/i,'Kindergeld'],[/zins/i,'Zinsen'],[/erstattung|rückerstattung|gutschrift retoure|steuer/i,'Erstattung']];
+const OUT_HINT=/lastschrift|kartenzahlung|abbuchung|überweisung an|dauerauftrag|entgelt|gebühr|bargeldauszahlung|geldautomat|girocard/i;
+const IN_HINT=/gutschrift|eingang|lohn|gehalt|zahlungseingang|überweisung von|bareinzahlung/i;
+let pdfLib=null;
+function loadPdfJs(){return pdfLib||(pdfLib=new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+ sc.onload=()=>{const p=window.pdfjsLib;p.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';ok(p)};sc.onerror=()=>{pdfLib=null;no()};document.head.append(sc)}))}
+async function pdfLines(buf,lib){
+ const doc=await lib.getDocument({data:buf}).promise,out=[];
+ for(let p=1;p<=doc.numPages;p++){
+  const tc=await (await doc.getPage(p)).getTextContent(),rows=[];
+  for(const it of tc.items){const s=it.str.trim();if(!s)continue;const x=it.transform[4],y=it.transform[5];
+   let r=rows.find(r=>Math.abs(r.y-y)<2.5);if(!r)rows.push(r={y,items:[]});r.items.push({s,x,w:it.width||0})}
+  rows.sort((a,b)=>b.y-a.y);for(const r of rows){r.items.sort((a,b)=>a.x-b.x);r.page=p;out.push(r)}
+ }
+ return out;
+}
+// Teilt Texte wie "01.12. 01.12. Lastschrift" in einzelne Wörter, damit Datum/Betrag erkannt werden
+function tokens(r){const t=[];for(const it of r.items){const parts=it.s.split(/\s{2,}|\s(?=\d{2}\.\d{2}\.)|(?<=\d{2}\.\d{2}\.(?:\d{2,4})?)\s/);let x=it.x;const cw=it.w/Math.max(1,it.s.length);
+ for(const s of parts){if(s.trim())t.push({s:s.trim(),x,cx:x+s.length*cw/2});x+=(s.length+1)*cw}}
+ // "45,90 S" getrennt? zusammenführen
+ for(let i=0;i<t.length-1;i++)if(/^\d[\d.]*,\d{2}$/.test(t[i].s)&&/^[SH+-]$/.test(t[i+1].s)){t[i].s+=' '+t[i+1].s;t.splice(i+1,1)}
+ return t}
+function parseStatement(rows){
+ const all=rows.map(r=>r.items.map(i=>i.s).join(' ')).join('\n');
+ const years=(all.match(/\b20\d{2}\b/g)||[]).reduce((m,y)=>(m[y]=(m[y]||0)+1,m),{});
+ const year=+(Object.entries(years).sort((a,b)=>b[1]-a[1])[0]?.[0]||today().slice(0,4));
+ const iban=(all.replace(/\s/g,'').match(/DE\d{20}/)||[''])[0];
+ const bank=/dkb|deutsche kreditbank/i.test(all)?'DKB':/volksbank|vr bank|raiffeisen/i.test(all)?'Volksbank':'';
+ let colS=null,colH=null;const tx=[];let cur=null,cont=0;
+ for(const r of rows){
+  const t=tokens(r),line=t.map(x=>x.s).join(' ');
+  if(/(soll|belastung|ausgang|lastschrift(en)?\b.*gutschrift)/i.test(line)&&/(haben|gutschrift|eingang)/i.test(line)&&!t.some(x=>AMT.test(x.s))){
+   for(const x of t){if(/^(soll|belastung|ausgang)/i.test(x.s))colS=x.cx;if(/^(haben|gutschrift|eingang)/i.test(x.s))colH=x.cx}continue}
+  const dm=t[0]&&t[0].s.match(DATE);
+  const ai=t.map((x,i)=>AMT.test(x.s)?i:-1).filter(i=>i>0);
+  if(dm&&ai.length&&!SKIP.test(line)){
+   const k=ai[ai.length-1],a=t[k].s.match(AMT);let betrag=+(a[2].replace(/\./g,'')+'.'+a[3]);
+   let sign=a[1]==='-'||a[1]==='−'||a[4]==='-'||a[4]==='S'?'aus':a[1]==='+'||a[4]==='+'||a[4]==='H'?'ein':'';
+   if(!sign&&colS!=null&&colH!=null)sign=Math.abs(t[k].cx-colS)<Math.abs(t[k].cx-colH)?'aus':'ein';
+   let y=dm[3]?(dm[3].length===2?2000+ +dm[3]:+dm[3]):year;
+   const datum=y+'-'+dm[2]+'-'+dm[1];
+   const desc=t.slice(1,k).filter((x,i)=>!(i===0&&DATE.test(x.s))&&!AMT.test(x.s)).map(x=>x.s).join(' ');
+   cur={datum,betrag,sign,desc};tx.push(cur);cont=0;continue}
+  if(cur&&!dm&&cont<4&&!SKIP.test(line)&&!ai.length&&line.length<160){cur.desc+=(cur.desc?' ':'')+line;cont++}
+  else if(SKIP.test(line))cur=null;
+ }
+ for(const x of tx){x.desc=x.desc.replace(/\s+/g,' ').trim();if(!x.sign)x.sign=IN_HINT.test(x.desc)&&!OUT_HINT.test(x.desc)?'ein':'aus';
+  const list=x.sign==='ein'?KAT_IN:KAT;x.kat=(list.find(([re])=>re.test(x.desc))||[0,'Sonstiges'])[1];
+  x.empf=x.desc.replace(/\b(EREF|MREF|CRED|KREF|IBAN|BIC|PN|ABWA|ABWE|SVWZ)[:+]\s*\S+/gi,'').replace(/^(SEPA-)?(Basis)?(Lastschrift|Kartenzahlung|Überweisung|Gutschrift|Dauerauftrag|Zahlungseingang)\S*\s*(girocard\s*)?/i,'').replace(/\s+/g,' ').trim().slice(0,60)}
+ return{year,iban,bank,tx};
+}
+function hashId(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return 'imp_'+(h>>>0).toString(36)}
+const dayDiff=(a,b)=>Math.abs((parse(a)-parse(b))/864e5);
+let imp=null;
+function isDup(x,konto){return Object.entries(S.buch).find(([id,b])=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3)}
+function renderImp(){
+ const konto=$('impKonto').value,cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;
+ let n=0;
+ $('impList').innerHTML=imp.tx.map((x,i)=>{const d=isDup(x,konto);x.dup=!!d;if(x.on===undefined)x.on=!d;if(x.on)n++;
+  return `<div class="ir${x.on?'':' off'}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">schon vorhanden?</b>':''}</div>
+  <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
+ $('impOk').textContent=n+' Buchungen übernehmen';$('impOk').disabled=!n;
+}
+$('impList').addEventListener('input',e=>{const r=e.target.closest('.ir');if(!r)return;const x=imp.tx[+r.dataset.i];
+ if(e.target.classList.contains('ion')){x.on=e.target.checked;renderImp()}
+ else if(e.target.classList.contains('idesc'))x.empf=e.target.value;
+ else if(e.target.classList.contains('ikat'))x.kat=e.target.value;
+ else if(e.target.classList.contains('ityp')){x.sign=e.target.value;x.kat=(x.sign==='ein'?S.meta.catIn:S.meta.catOut)[0];renderImp()}});
+$('impKonto').addEventListener('change',()=>{if($('impKonto').value==='__new'){$('impKonto').value=kontoNames()[0];kImp=true;openK(null);return}for(const x of imp.tx)delete x.on;renderImp()});
+$('impBtn').onclick=()=>$('impFile').click();
+$('impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ let lib;try{toast('Kontoauszug wird gelesen …');lib=await loadPdfJs()}catch(err){return toast('PDF-Leser konnte nicht geladen werden (Internet nötig)')}
+ try{const rows=await pdfLines(new Uint8Array(await f.arrayBuffer()),lib);imp=parseStatement(rows)}catch(err){return toast('Diese PDF-Datei konnte nicht gelesen werden')}
+ const map=S.meta.iban||{},names=kontoNames();
+ const guess=map[imp.iban]||(imp.bank==='DKB'?names.find(n=>/dkb/i.test(n)):imp.bank==='Volksbank'?names.find(n=>/volksbank|giro/i.test(n)):'')||names[0];
+ $('impKonto').innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="__new">+ Neues Konto anlegen …</option>';$('impKonto').value=guess;
+ $('impInfo').textContent=[imp.bank&&('Bank: '+imp.bank),imp.iban&&('IBAN …'+imp.iban.slice(-4)),imp.tx.length+' Buchungen erkannt'].filter(Boolean).join(' · ');
+ renderImp();$('impdlg').showModal()};
+$('impCancel').onclick=()=>$('impdlg').close();
+$('impfrm').addEventListener('submit',async e=>{e.preventDefault();const konto=$('impKonto').value;let n=0;
+ try{for(const x of imp.tx){if(!x.on)continue;
+   await store.set('buch',hashId(konto+x.datum+x.betrag+x.desc),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++}
+  if(imp.iban&&(S.meta.iban||{})[imp.iban]!==konto){const m={...S.meta,iban:{...(S.meta.iban||{}),[imp.iban]:konto}};await store.meta(m);S.meta=m}
+  $('impdlg').close();render();toast(n+' Buchungen ins Konto „'+konto+'“ übernommen')}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
 
 /* ---------- Berichte ---------- */
 const QN=['1. Quartal','2. Quartal','3. Quartal','4. Quartal'];
