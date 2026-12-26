@@ -894,7 +894,7 @@ $('reScan').onclick=()=>{try{localStorage.removeItem('hbIgnore')}catch(e){}const
 const AMT=/^([-+−]?)\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?([-+SH])?$/;
 const DATE=/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})?$/;
 const SKIP=/kontostand|saldo|übertrag|uebertrag|summe|zwischensumme|neuer stand|alter stand|seite \d|blatt \d/i;
-const KAT=[[/rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|bäckerei|baeckerei|metzgerei|dm-drogerie|rossmann/i,'Lebensmittel'],[/miete|vermiet|hausgeld|nebenkosten/i,'Miete & Wohnen'],[/stadtwerke|strom|gas\b|e\.on|eon |vattenfall|enbw|mvv/i,'Strom & Gas'],[/versicherung|huk|allianz|axa|ergo|devk|r\+v|generali|signal iduna/i,'Versicherungen'],[/tankstelle|aral|shell|esso|jet |total|deutsche bahn|db vertrieb|rnv|vrn|parken|kfz/i,'Auto & Mobilität'],[/telekom|vodafone|o2|telefonica|1&1|congstar|unitymedia/i,'Telefon & Internet'],[/netflix|spotify|disney|prime|apple\.com|google|youtube|dazn|sky /i,'Abos'],[/apotheke|arzt|zahnarzt|klinik|praxis/i,'Gesundheit'],[/zalando|h&m|c&a|primark|deichmann|kleid/i,'Kleidung'],[/restaurant|kino|lieferando|mcdonald|burger|pizza|bar |café|cafe/i,'Freizeit'],[/sparplan|depot|sparen|tagesgeld/i,'Sparen']];
+const KAT=[[/rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|bäckerei|baeckerei|metzgerei|dm[- ]drogerie|rossmann/i,'Lebensmittel'],[/miete|vermiet|hausgeld|nebenkosten/i,'Miete & Wohnen'],[/stadtwerke|strom|gas\b|e\.on|eon |vattenfall|enbw|mvv/i,'Strom & Gas'],[/versicherung|insurance|lebensvers|huk|allianz|axa|ergo|devk|r\+v|generali|signal iduna/i,'Versicherungen'],[/tankstelle|aral|shell|esso|jet |total|deutsche bahn|db vertrieb|rnv|vrn|parken|kfz/i,'Auto & Mobilität'],[/telekom|vodafone|o2|telefonica|1&1|congstar|unitymedia/i,'Telefon & Internet'],[/netflix|spotify|disney|prime|apple\.com|google|youtube|dazn|sky /i,'Abos'],[/apotheke|arzt|zahnarzt|klinik|praxis/i,'Gesundheit'],[/zalando|h&m|c&a|primark|deichmann|vinted|kleid/i,'Kleidung'],[/restaurant|kino|lieferando|mcdonald|kfc|five guys|subway|burger|pizza|bar |café|cafe/i,'Freizeit'],[/sparplan|depot|sparen|tagesgeld/i,'Sparen']];
 const KAT_IN=[[/gehalt|lohn|bezüge|bezuege/i,'Gehalt'],[/kindergeld|familienkasse/i,'Kindergeld'],[/zins/i,'Zinsen'],[/erstattung|rückerstattung|gutschrift retoure|steuer/i,'Erstattung']];
 const OUT_HINT=/lastschrift|kartenzahlung|abbuchung|überweisung an|dauerauftrag|entgelt|gebühr|bargeldauszahlung|geldautomat|girocard/i;
 const IN_HINT=/gutschrift|eingang|lohn|gehalt|zahlungseingang|überweisung von|bareinzahlung/i;
@@ -917,8 +917,33 @@ function tokens(r){const t=[];for(const it of r.items){const parts=it.s.split(/\
  // "45,90 S" getrennt? zusammenführen
  for(let i=0;i<t.length-1;i++)if(/^\d[\d.]*,\d{2}$/.test(t[i].s)&&/^[SH+-]$/.test(t[i+1].s)){t[i].s+=' '+t[i+1].s;t.splice(i+1,1)}
  return t}
+// Umsatzliste aus dem Online-Banking der Volksbank: Name + Betrag, darunter IBAN + Datum, darunter Verwendungszweck
+function parseUmsaetze(rows,all){
+ const iban=(/IBAN\s+(DE[\d ]{20,27})/.exec(all)||['',''])[1].replace(/\s/g,'').slice(0,22),tx=[];let cur=null,alt=null,neu=null;
+ const per=/(\d{2})\.(\d{2})\.(20\d{2})\s*-\s*(\d{2})\.(\d{2})\.(20\d{2})/.exec(all);
+ for(const r of rows){const line=r.items.map(i=>i.s).join(' ').replace(/\s+/g,' ').trim();
+  if(/^Seite \d+ von \d+$/i.test(line)||/^Wir machen den Weg frei/i.test(line))continue;
+  const m=/([-+−]?)\s?(\d[\d.]*,\d{2})\s*(?:EUR|€)$/.exec(line),v=m&&+m[2].replace(/\./g,'').replace(',','.'),neg=m&&/[-−]/.test(m[1]);
+  if(/\((start|end)saldo\)/i.test(line)){if(m){if(/startsaldo/i.test(line))alt=neg?-v:v;else neu=neg?-v:v}cur=null;continue}
+  if(m&&m[1]){cur={betrag:v,sign:neg?'aus':'ein',sure:true,name:line.slice(0,m.index).trim(),datum:'',z:[]};tx.push(cur);continue}
+  if(!cur)continue;
+  if(!cur.datum){const d=[...line.matchAll(/(\d{2})\.(\d{2})\.(20\d{2})/g)].pop();
+   if(d&&d.index+10===line.length){cur.datum=d[3]+'-'+d[2]+'-'+d[1];const rest=line.slice(0,d.index).replace(/Valuta.*$/i,'').trim();if(rest&&!/^[A-Z]{2}\d{2}[A-Z0-9 ]{10,}$/.test(rest))cur.z.push(rest);continue}}
+  cur.z.push(line)}
+ const out=tx.filter(x=>x.datum);
+ for(const x of out){const z=x.z.join(' ').replace(/\s+/g,' ').trim(),kurz=z.replace(/\b(EREF|MREF|CRED|IBAN|BIC):.*$/,'').trim();
+  x.desc=(x.name+' '+z).trim();x.empf=x.name;
+  // Bei PayPal steht der eigentliche Händler im Verwendungszweck
+  if(/^paypal/i.test(x.name)){const h=(/Ihr Einkauf bei\s+(.*?)\s*$/.exec(kurz)||[])[1];x.empf='PayPal'+(h?' '+h:'')}
+  // Zahlungsdienstleister bei Kartenzahlung: der Laden steht vorne im Text ("LADEN/Straße/Ort")
+  else if(/^(dz bank|stripe|sg-vr payment|sumup|adyen|nexi|payone)/i.test(x.name)&&/^[^/]{3,40}\//.test(kurz))x.empf=kurz.split('/')[0].replace(/^SP DE /,'').trim();
+  x.empf=(x.empf||kurz).slice(0,60);
+  const list=x.sign==='ein'?KAT_IN:KAT,txt=x.empf+' '+kurz;x.kat=ruleKat(x.empf,x.sign)||(list.find(([re])=>re.test(txt))||[0,'Sonstiges'])[1];delete x.name;delete x.z}
+ return{year:0,iban,bank:/GENODE|volksbank/i.test(all)?'Volksbank':'',tx:out,alt,neu,ende:per?per[6]+'-'+per[5]+'-'+per[4]:out.map(x=>x.datum).sort().pop()||''};
+}
 function parseStatement(rows){
  const all=rows.map(r=>r.items.map(i=>i.s).join(' ')).join('\n');
+ if(/\((start|end)saldo\)/i.test(all))return parseUmsaetze(rows,all);
  const years=(all.match(/\b20\d{2}\b/g)||[]).reduce((m,y)=>(m[y]=(m[y]||0)+1,m),{});
  const year=+(Object.entries(years).sort((a,b)=>b[1]-a[1])[0]?.[0]||today().slice(0,4));
  const iban=(all.replace(/\s/g,'').match(/DE\d{20}/)||[''])[0];
@@ -975,12 +1000,17 @@ function wrongId(x,konto){if(!x.sure)return '';const h=impId(x,konto),b=S.buch[h
  if(b)return b.typ===o?h:'';
  return Object.keys(S.buch).find(i=>{const b=S.buch[i];return i.startsWith('imp_')&&b.typ===o&&b.konto===konto&&b.datum===x.datum&&Math.abs(b.betrag-x.betrag)<0.005&&nameKey(b)===nameKey(x)})||''}
 const FIX='wird korrigiert: war falsch als ';
-function isDup(x,konto){
+let hits=new Set(),twin=new Set();
+function isDup(x,konto,file){
  x.fix=wrongId(x,konto);if(x.fix)return FIX+(x.sign==='ein'?'Ausgabe':'Einnahme')+' gebucht';
- {const h=impId(x,konto);if(S.buch[h]||Object.values(S.buch).some(b=>b.gegen===h))return 'schon importiert'}
+ {const h=impId(x,konto);if(S.buch[h])hits.add(h);if(S.buch[h]||Object.values(S.buch).some(b=>b.gegen===h))return 'schon importiert'}
  if(x.sign==='ein'&&Object.values(S.buch).some(b=>isInternal(b)&&b.ziel===konto&&Math.abs(b.betrag-x.betrag)<0.005&&dayDiff(b.datum,x.datum)<=4))return 'schon als Umbuchung gebucht?';
  if(Object.entries(S.buch).some(([id,b])=>id.startsWith('d_')&&(b.konto||kontoNames()[0])===konto&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=5&&nameKey(b).length>2&&nameKey(b)===nameKey(x)))return 'schon als Dauerauftrag gebucht?';
- if(Object.values(S.buch).some(b=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3))return 'schon vorhanden?';
+ // derselbe Zeitraum in einer anderen PDF (z. B. Umsatzliste und Kontoauszug)
+ for(const g of imp.files){if(g===file)break;if(g.konto!==konto||x.datum<g.min||x.datum>g.max)continue;
+  const y=g.tx.find(y=>!twin.has(y)&&y.sign===x.sign&&Math.abs(y.betrag-x.betrag)<0.005&&dayDiff(y.datum,x.datum)<=3);if(y){twin.add(y);return 'doppelt in den PDFs'}}
+ const hit=Object.entries(S.buch).filter(([i,b])=>!hits.has(i)&&(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3).sort((p,q)=>dayDiff(p[1].datum,x.datum)-dayDiff(q[1].datum,x.datum))[0];
+ if(hit){hits.add(hit[0]);return 'schon vorhanden?'}
  if(seen.has(impKey(x,konto)))return 'doppelt in den PDFs';
  return ''}
 // Rechnet den Auszug nach: alter Stand + Buchungen = neuer Stand
@@ -999,12 +1029,13 @@ async function applyStand(){let n=[];const best={};
   await store.set('konten',id,{...(S.konten[id]||{name:f.konto}),start:Math.round((f.neu-sum)*100)/100});n.push(f.konto)}
  return n}
 function renderImp(){
- const cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;let n=0;seen=new Set();
+ const cats=t=>t==='ein'?S.meta.catIn:S.meta.catOut;let n=0;seen=new Set();hits=new Set();twin=new Set();
+ for(const f of imp.files){const d=f.tx.map(x=>x.datum).sort();f.min=d[0];f.max=d[d.length-1];for(const x of f.tx){const h=impId(x,f.konto);if(S.buch[h])hits.add(h)}}
  const html=imp.files.map((f,fi)=>{
   const names=[...new Set([...kontoNames(),f.konto])];
   const head=`<div class="ifile"><b>${esc(f.name)}</b><span class="m">${[f.bank,f.iban&&('IBAN …'+f.iban.slice(-4)),f.tx.length+' Buchungen'].filter(Boolean).map(esc).join(' · ')}</span>
    <label class="f">Konto<select class="ikonto" data-f="${fi}">${names.map(k=>`<option${k===f.konto?' selected':''}>${esc(k)}</option>`).join('')}<option value="__new">+ Neues Konto anlegen …</option></select></label>${standInfo(f,fi)}</div>`;
-  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto);if(x.on===undefined)x.on=!d||!!x.fix;if(x.on){n++;seen.add(impKey(x,f.konto))}
+  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto,f);if(x.on===undefined)x.on=!d||!!x.fix;if(x.on){n++;seen.add(impKey(x,f.konto))}
    return `<div class="ir${x.on?'':' off'}" data-f="${fi}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">'+d+'</b>':''}</div>
    <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
    <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
