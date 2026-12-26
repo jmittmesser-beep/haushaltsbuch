@@ -254,6 +254,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <main>
 <div id="v-uebersicht">
 <div class="month"><button class="ib" id="prev" aria-label="Vormonat">‹</button><h2 id="mname"></h2><button class="ib" id="next" aria-label="Nächster Monat">›</button></div>
+<section id="einBox" class="hidden"><h3>Als Ausgabe gebucht, sieht aber nach Einnahme aus</h3><div id="einList"></div></section>
 <div class="chips" id="ovK" role="tablist" aria-label="Konto"></div>
 <button class="btn ghost hidden" id="umbHint" style="width:100%;margin:0 0 12px"></button>
 <div class="kpis hero">
@@ -556,7 +557,7 @@ function render(){
  const effK=(b,k)=>!k?effect(b):((b.konto||kn[0])===k?(b.typ==='ein'?b.betrag:-b.betrag):0)+(isInternal(b)&&b.ziel===k?b.betrag:0);
  const mb=sorted().filter(([,b])=>b.datum.startsWith(month)&&(!ovK||(b.konto||kn[0])===ovK||b.ziel===ovK));
  let inn=0,out=0;const cats={};
- for(const[,b]of mb){const e=effK(b,ovK);if(e>0)inn+=e;else if(e<0){out-=e;const c=b.kat||'Sonstiges';cats[c]=(cats[c]||0)-e}}
+ for(const[,b]of mb){const e=effK(b,ovK);if(e>0)inn+=e;else if(e<0){out-=e;if(isInternal(b))continue;const c=b.kat||'Sonstiges';cats[c]=(cats[c]||0)-e}}
  $('k-in').textContent=fmt(inn);$('k-out').textContent=fmt(out);
  $('k-sal').textContent=fmt(inn-out);$('k-sal').className=inn-out<0?'out':'';
  const ce=Object.entries(cats).sort((a,b)=>b[1]-a[1]),mx=ce[0]?.[1]||1;
@@ -607,7 +608,7 @@ function render(){
   $('perK').innerHTML=`<div class="pk pkh"><span></span><span>Einnahmen</span><span>Ausgaben</span><span>Saldo Monat</span><span>Kontostand</span></div>`+ks.map(k=>{let i=0,o=0;for(const b of mAll){const e=effK(b,k);if(e>0)i+=e;else o-=e}
    return `<div class="pk" data-ok="${esc(k)}"><b>${esc(k)}</b><span class="num in" data-l="Ein ">${fmt(i)}</span><span class="num out" data-l="Aus ">${fmt(o)}</span><span class="num ${i-o<0?'out':''}" data-l="Saldo ">${fmt(i-o)}</span><span class="num ${(bal[k]||0)<0?'out':''}" data-l="Stand ">${fmt(bal[k]||0)}</span></div>`}).join('') }
  if(view==='berichte')fillPer();
- renderSugg();renderUmb();
+ renderSugg();renderUmb();renderEin();
  $('catOut').textContent=S.meta.catOut.join(', ');$('catIn').textContent=S.meta.catIn.join(', ');
 }
 
@@ -763,6 +764,25 @@ showBak();
 
 document.addEventListener('click',e=>{const bk=e.target.closest('[data-bk]');if(bk){ovK=bk.dataset.bk;render();return}const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
 
+/* ---------- Einnahmen finden, die als Ausgabe gebucht sind ---------- */
+const LOOKS_IN=/gehalt|lohn(?!steuer)|bezüge|bezuege|arbeitsentgelt|\brente\b|kindergeld|familienkasse|erstattung|gutschrift|zahlungseingang|\beingang\b/i;
+const einKat=b=>ruleKat(b.empf,'ein')||(b.kat!=='Sonstiges'&&S.meta.catIn.includes(b.kat)?b.kat:'')||(KAT_IN.find(([re])=>re.test(b.empf||''))||[0,'Sonstiges'])[1];
+function keinEin(){try{return JSON.parse(localStorage.getItem('hbKeinEin')||'[]')}catch(e){return[]}}
+function falschEin(){const no=new Set(keinEin()),g={};
+ for(const col of['buch','dauer'])for(const[id,b]of Object.entries(S[col])){if(b.typ!=='aus')continue;
+  if(!LOOKS_IN.test(b.empf||'')&&!(b.kat&&S.meta.catIn.includes(b.kat)&&!S.meta.catOut.includes(b.kat)))continue;
+  const k=nameKey(b);if(no.has(k))continue;(g[k]=g[k]||{k,name:b.empf||b.kat,l:[]}).l.push([col,id,b])}
+ return Object.values(g)}
+async function zuEin(gs){const l=gs.flatMap(g=>g.l);for(const[col,id,b]of l)await store.set(col,id,{...b,typ:'ein',kat:einKat(b)});
+ render();toast(l.length===1?'Als Einnahme gebucht':l.length+' Einträge als Einnahme gebucht',async()=>{for(const[col,id,b]of l)await store.set(col,id,b)},null,12000)}
+function renderEin(){const gs=falschEin();$('einBox').classList.toggle('hidden',!gs.length);
+ $('einList').innerHTML=(gs.length>1?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="einAll">Alle ${gs.length} als Einnahme buchen</button></div>`:'')+gs.map((g,i)=>{const bs=g.l.filter(x=>x[0]==='buch'),ds=g.l.length-bs.length;
+  return `<div class="sg"><div><div class="t"><span class="tn">${esc(g.name)}</span></div><div class="m">${[bs.length?bs.length+(bs.length===1?' Buchung':' Buchungen'):'',ds?ds+(ds===1?' Dauerauftrag':' Daueraufträge'):''].filter(Boolean).join(' · ')}</div></div><b class="num out">−${fmt((bs.length?bs:g.l).reduce((a,x)=>a+x[2].betrag,0))}</b>
+  <div class="tools"><button class="btn" data-ein="${i}">Ist eine Einnahme</button><button class="btn ghost" data-einx="${i}">Nein, Ausgabe</button></div></div>`}).join('');
+ $('einList').onclick=e=>{const a=e.target.closest('[data-ein]'),x=e.target.closest('[data-einx]');
+  if(e.target.closest('#einAll')){e.target.disabled=true;zuEin(gs)}else if(a){a.disabled=true;zuEin([gs[+a.dataset.ein]])}
+  else if(x){try{localStorage.setItem('hbKeinEin',JSON.stringify([...keinEin(),gs[+x.dataset.einx].k]))}catch(err){}render()}}}
+
 /* ---------- Mehrere Buchungen auf einmal ändern ---------- */
 let sel=null,selRows=[],delArm=false;
 function renderSel(rows){selRows=rows.map(r=>r[0]);const on=!!sel;
@@ -773,7 +793,7 @@ function renderSel(rows){selRows=rows.map(r=>r[0]);const on=!!sel;
  for(const l of $('all').querySelectorAll('[data-b]'))l.insertAdjacentHTML('afterbegin',`<input type="checkbox" class="sck" tabindex="-1" aria-label="ausgewählt" ${sel.has(l.dataset.b)?'checked':''}>`);
  $('selN').textContent=sel.size+' ausgewählt';$('selAll').textContent=sel.size&&sel.size===selRows.length?'Keine auswählen':'Alle '+selRows.length+' auswählen';
  const og=(n,p,l)=>`<optgroup label="${n}">${l.map(c=>`<option value="${p}|${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`;
- $('selKat').innerHTML='<option value="">Kategorie …</option>'+og('Ausgaben','aus',S.meta.catOut)+og('Einnahmen','ein',S.meta.catIn);
+ $('selKat').innerHTML='<option value="">Kategorie oder Art …</option><optgroup label="Art ändern"><option value="art|ein">Als Einnahme buchen</option><option value="art|aus">Als Ausgabe buchen</option></optgroup>'+og('Ausgaben','aus',S.meta.catOut)+og('Einnahmen','ein',S.meta.catIn);
  $('selKonto').innerHTML='<option value="">Konto …</option>'+kontoNames().map(k=>`<option>${esc(k)}</option>`).join('');
  for(const i of['selKat','selKonto','selDel'])$(i).disabled=!sel.size}
 $('selBtn').onclick=()=>{sel=sel?null:new Set();render()};
@@ -786,6 +806,7 @@ async function bulk(fn,text,after){const old=[],meta=S.meta;let skip=0;
  sel=null;render();
  toast((old.length===1?'1 Buchung ':old.length+' Buchungen ')+text+(skip?' · '+skip+' ausgelassen (passt nicht)':''),old.length?async()=>{for(const[i,b]of old)await store.set('buch',i,b);if(S.meta!==meta){await store.meta(meta);S.meta=meta}}:null,null,12000)}
 $('selKat').onchange=e=>{const v=e.target.value;if(!v)return;const p=v.indexOf('|'),typ=v.slice(0,p),kat=v.slice(p+1);
+ if(typ==='art')return bulk(b=>isInternal(b)||b.typ===kat?null:{...b,typ:kat,kat:kat==='ein'?einKat(b):ruleKat(b.empf,'aus')||(KAT.find(([re])=>re.test(b.empf||''))||[0,'Sonstiges'])[1]},kat==='ein'?'als Einnahme gebucht':'als Ausgabe gebucht');
  bulk(b=>isInternal(b)||(b.typ==='ein')!==(typ==='ein')?null:{...b,kat},'auf „'+kat+'“ geändert',l=>learn(l.filter(b=>b.empf).map(b=>[b.empf,b.typ,kat])))};
 $('selKonto').onchange=e=>{const k=e.target.value;if(k)bulk(b=>b.ziel===k?null:{...b,konto:k},'auf Konto „'+k+'“ geändert')};
 $('selDel').onclick=()=>{if(!delArm){delArm=true;$('selDel').textContent=sel.size+' wirklich löschen?';return}bulk(()=>'del','gelöscht')};
