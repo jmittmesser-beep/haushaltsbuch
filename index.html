@@ -33,6 +33,7 @@ main{padding:16px;max-width:1000px;margin:0 auto 110px}
 .month h2{flex:1;text-align:center;margin:0;font-size:22px}
 .ib{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:var(--bg);cursor:pointer;font-size:20px;line-height:1}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#umbBox,#dsuggBox{scroll-margin-top:90px}#umbBox{margin-bottom:14px}
 .chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none}.chips:empty{display:none}.chip{flex:none;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;font-size:.9rem;padding:6px 14px;border-radius:999px;cursor:pointer}.chip[aria-selected=true]{background:#0f1e3a;color:#fff;border-color:#0f1e3a}
 .pk{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(4,minmax(0,1fr));gap:8px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline;cursor:pointer}.pk span{text-align:right}.pkh{font-size:.75rem;opacity:.65;border-top:0;cursor:default;padding-top:0}
 @media(max-width:520px){.pk{grid-template-columns:1fr 1fr}.pk b{grid-column:1/-1}.pk span{text-align:left}.pk span::before{content:attr(data-l)}.pkh{display:none}}
@@ -253,6 +254,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <div id="v-uebersicht">
 <div class="month"><button class="ib" id="prev" aria-label="Vormonat">‹</button><h2 id="mname"></h2><button class="ib" id="next" aria-label="Nächster Monat">›</button></div>
 <div class="chips" id="ovK" role="tablist" aria-label="Konto"></div>
+<button class="btn ghost hidden" id="umbHint" style="width:100%;margin:0 0 12px"></button>
 <div class="kpis hero">
 <div class="kpi" style="border-color:var(--green)"><span>Einnahmen</span><b id="k-in" class="in"></b></div>
 <div class="kpi" style="border-color:var(--red)"><span>Ausgaben</span><b id="k-out" class="out"></b></div>
@@ -267,6 +269,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 </div>
 
 <div id="v-buchungen" class="hidden">
+<section id="umbBox" class="hidden"><h3>Mögliche Umbuchungen</h3><p class="m">Gleicher Betrag, von einem deiner Konten ab und auf einem anderen drauf. Als Umbuchung zählt das Geld nicht als Einnahme oder Ausgabe.</p><div id="umbList"></div></section>
 <div class="chips" id="bK" aria-label="Konto"></div>
 <div id="bKsum" class="m" style="margin:-4px 0 10px"></div>
 <div class="tools">
@@ -439,7 +442,7 @@ function fbStore(db,hid){
     const o={};for(const d of snap.docs)o[d.id]=d.data();S[col]=o;
     if(!snap.metadata.fromCache&&!loaded[col]){loaded[col]=true;if(Object.values(loaded).every(Boolean))autoBook()}
     render()},e=>status('Fehler beim Laden: '+(e?.message||e))));
-   unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN,iban:m.iban||{}};render()}}));
+   unsubs.push(db.doc(path.meta+'/einst').onSnapshot(d=>{if(d.exists){const m=d.data();S.meta={catOut:m.catOut||DEF_OUT,catIn:m.catIn||DEF_IN,iban:m.iban||{},regeln:m.regeln||{}};render()}}));
    unsubs.push(db.doc(base).onSnapshot(d=>{const n=d.data()?.members?.length||1;$('sMembers').textContent=n>1?n+' Personen im Haushaltsbuch':'noch allein im Haushaltsbuch'}));
   },
   // nicht auf den Server warten: ohne Internet würde das Speichern sonst hängen
@@ -584,7 +587,7 @@ function render(){
   $('perK').innerHTML=`<div class="pk pkh"><span></span><span>Einnahmen</span><span>Ausgaben</span><span>Saldo Monat</span><span>Kontostand</span></div>`+ks.map(k=>{let i=0,o=0;for(const b of mAll){const e=effK(b,k);if(e>0)i+=e;else o-=e}
    return `<div class="pk" data-ok="${esc(k)}"><b>${esc(k)}</b><span class="num in" data-l="Ein ">${fmt(i)}</span><span class="num out" data-l="Aus ">${fmt(o)}</span><span class="num ${i-o<0?'out':''}" data-l="Saldo ">${fmt(i-o)}</span><span class="num ${(bal[k]||0)<0?'out':''}" data-l="Stand ">${fmt(bal[k]||0)}</span></div>`}).join('') }
  if(view==='berichte')fillPer();
- renderSugg();
+ renderSugg();renderUmb();
  $('catOut').textContent=S.meta.catOut.join(', ');$('catIn').textContent=S.meta.catIn.join(', ');
 }
 
@@ -667,12 +670,18 @@ $('frm').addEventListener('submit',async e=>{
   }else{
    const b={...o,datum:$('datum').value||today()};
    if(id&&S.dauer[S.buch[id]?.dauer])b.dauer=S.buch[id].dauer;
-   let nd=null;
+   if(id&&S.buch[id]?.gegen&&isInternal(b))b.gegen=S.buch[id].gegen;
+   const alt=id?S.buch[id]:null;let nd=null;
    if(id&&$('intv').value&&!b.dauer){const did=uid();nd=did;b.dauer=did;
     await store.set('dauer',did,{...o,notiz:o.notiz==='Import Kontoauszug'?'':o.notiz,start:$('naechst').value||occ({start:b.datum,intv:$('intv').value},1),intv:$('intv').value,ende:$('ende').value||'',bis:''})}
    await store.set('buch',id||uid(),b);
    if(nd){$('dlg').close();autoBook();render();toast('Dauerauftrag angelegt ('+RH[$('intv').value]+', nächste Abbuchung '+dDE(S.dauer[nd]?.start||'')+')');return}
    if(!id)month=b.datum.slice(0,7);
+   if(alt&&b.empf&&b.kat&&b.kat!==alt.kat&&b.typ===alt.typ&&ruleKey(b.empf,b.typ)){
+    await learn([[b.empf,b.typ,b.kat]]);const k=ruleKey(b.empf,b.typ);
+    const more=Object.entries(S.buch).filter(([i,x])=>i!==id&&x.typ===b.typ&&x.empf&&x.kat!==b.kat&&ruleKey(x.empf,x.typ)===k);
+    $('dlg').close();render();
+    toast('Kategorie „'+b.kat+'“ für „'+b.empf+'“ gemerkt.'+(more.length?' '+more.length+(more.length===1?' weitere Buchung':' weitere Buchungen')+' auch ändern?':''),more.length?async()=>{for(const[i,x]of more)await store.set('buch',i,{...x,kat:b.kat})}:null,'Alle ändern',12000);return}
   }
   $('dlg').close();
   if(asD)autoBook();
@@ -682,7 +691,7 @@ $('frm').addEventListener('submit',async e=>{
 $('betrag').addEventListener('input',()=>$('betrag').setCustomValidity(''));
 
 let undoFn=null,tt;
-function toast(msg,fn){$('tmsg').textContent=msg;undoFn=fn;$('undo').classList.toggle('hidden',!fn);$('toast').classList.remove('hidden');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.add('hidden'),6000)}
+function toast(msg,fn,lab,ms){$('undo').textContent=lab||'Rückgängig';$('tmsg').textContent=msg;undoFn=fn;$('undo').classList.toggle('hidden',!fn);$('toast').classList.remove('hidden');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.add('hidden'),ms||6000)}
 $('undo').onclick=async()=>{const f=undoFn;undoFn=null;$('toast').classList.add('hidden');if(f)await f();render()};
 $('del').onclick=async()=>{
  const{kind,id}=edit,col=kind==='d'?'dauer':'buch',o=(kind==='d'?S.dauer:S.buch)[id];
@@ -733,6 +742,44 @@ function showBak(){let d='';try{d=localStorage.getItem('hbBak')||''}catch(e){}$(
 showBak();
 
 document.addEventListener('click',e=>{const bk=e.target.closest('[data-bk]');if(bk){ovK=bk.dataset.bk;render();return}const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
+
+/* ---------- Kategorien je Empfänger merken ---------- */
+const BRAND=/^(rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|rossmann|dm|aral|shell|esso|jet|total|telekom|vodafone|congstar|netflix|spotify|disney|zalando|deichmann|lieferando|ikea|obi|bauhaus|hornbach)(?= |$)/;
+const ruleKey=(empf,typ)=>{const n=nameKey({empf});const k=BRAND.exec(n)?.[1]||n;return k.length>1?(typ==='ein'?'ein':'aus')+'|'+k:''};
+const ruleKat=(empf,typ)=>{const k=ruleKey(empf,typ),v=k&&S.meta.regeln?.[k];return v&&(typ==='ein'?S.meta.catIn:S.meta.catOut).includes(v)?v:''};
+async function learn(list){const r={...(S.meta.regeln||{})};let ch=false;for(const[empf,typ,kat]of list){const k=ruleKey(empf,typ);if(k&&kat&&r[k]!==kat){r[k]=kat;ch=true}}
+ if(ch){const m={...S.meta,regeln:r};await store.meta(m);S.meta=m}}
+
+/* ---------- Umbuchungen zwischen eigenen Konten erkennen ---------- */
+const pairKey=p=>p.a+'|'+p.e;
+function noUmb(){try{return JSON.parse(localStorage.getItem('hbNoUmb')||'[]')}catch(e){return[]}}
+function transfers(){
+ const kn=kontoNames(),no=new Set(noUmb()),ein={},used=new Set(),out=[];
+ for(const[id,b]of Object.entries(S.buch))if(b.typ==='ein'&&!['Gehalt','Kindergeld','Zinsen'].includes(b.kat))(ein[b.betrag.toFixed(2)]=ein[b.betrag.toFixed(2)]||[]).push([id,b]);
+ const cand=[];
+ for(const[a,b]of Object.entries(S.buch)){if(b.typ==='ein'||isInternal(b))continue;
+  for(const[e,x]of ein[b.betrag.toFixed(2)]||[]){if((x.konto||kn[0])===(b.konto||kn[0]))continue;const d=dayDiff(b.datum,x.datum);if(d<=4&&!no.has(a+'|'+e))cand.push({a,e,b,x,d})}}
+ cand.sort((p,q)=>p.d-q.d||q.b.datum.localeCompare(p.b.datum));
+ for(const p of cand){if(used.has(p.a)||used.has(p.e))continue;used.add(p.a);used.add(p.e);out.push(p)}
+ return out.sort((p,q)=>q.b.datum.localeCompare(p.b.datum));
+}
+async function mergePairs(ps){const kn=kontoNames();
+ for(const p of ps){await store.set('buch',p.a,{...p.b,typ:'ueb',konto:p.b.konto||kn[0],ziel:p.x.konto||kn[0],kat:'',empf:'',gegen:p.e});await store.del('buch',p.e)}
+ render();toast(ps.length===1?'Als Umbuchung zusammengefasst':ps.length+' Umbuchungen zusammengefasst',async()=>{for(const p of ps){await store.set('buch',p.a,p.b);await store.set('buch',p.e,p.x)}});
+}
+function renderUmb(){
+ const ps=transfers(),kn=kontoNames();$('umbBox').classList.toggle('hidden',!ps.length);
+ $('umbHint').classList.toggle('hidden',!ps.length);$('umbHint').textContent=ps.length===1?'1 mögliche Umbuchung prüfen':ps.length+' mögliche Umbuchungen prüfen';
+ $('umbList').innerHTML=(ps.length>1?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="umbAll">Alle ${ps.length} zusammenfassen</button></div>`:'')+ps.slice(0,50).map((p,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(p.b.konto||kn[0])} → ${esc(p.x.konto||kn[0])}</span></div>
+  <div class="m">${dDE(p.b.datum)} ${esc(label(p.b))}<br>${dDE(p.x.datum)} ${esc(label(p.x))}</div></div><b class="num">${fmt(p.b.betrag)}</b>
+  <div class="tools"><button class="btn" data-um="${i}">Ist eine Umbuchung</button><button class="btn ghost" data-umx="${i}">Nein, getrennt lassen</button></div></div>`).join('');
+ $('umbList').onclick=e=>{const a=e.target.closest('[data-um]'),x=e.target.closest('[data-umx]');
+  if(e.target.closest('#umbAll')){e.target.disabled=true;mergePairs(ps)}
+  else if(a){a.disabled=true;mergePairs([ps[+a.dataset.um]])}
+  else if(x){try{localStorage.setItem('hbNoUmb',JSON.stringify([...noUmb(),pairKey(ps[+x.dataset.umx])]))}catch(err){}render()}};
+ return ps.length;
+}
+$('umbHint').onclick=()=>{ovK='';document.querySelector('[data-v=buchungen]').click();render();$('umbBox').scrollIntoView?.({behavior:'smooth'})};
 
 /* ---------- Wiederkehrende Zahlungen erkennen ---------- */
 const nameKey=b=>(b.empf||b.kat||'').toLowerCase().replace(/[^a-zäöüß ]/g,' ').replace(/\b(gmbh|ag|eg|kg|se|ab|e v|ev|und|the|mbh|co)\b/g,' ').replace(/\s+/g,' ').trim().split(' ').slice(0,2).join(' ');
@@ -828,7 +875,7 @@ function parseStatement(rows){
  }
  for(const x of tx){x.desc=x.desc.replace(/\s+/g,' ').trim();if(!x.sign)x.sign=IN_HINT.test(x.desc)&&!OUT_HINT.test(x.desc)?'ein':'aus';
   const list=x.sign==='ein'?KAT_IN:KAT;x.kat=(list.find(([re])=>re.test(x.desc))||[0,'Sonstiges'])[1];
-  x.empf=x.desc.replace(/\b(EREF|MREF|CRED|KREF|IBAN|BIC|PN|ABWA|ABWE|SVWZ)[:+]\s*\S+/gi,'').replace(/^(SEPA-)?(Basis)?(Lastschrift|Kartenzahlung|Überweisung|Gutschrift|Dauerauftrag|Zahlungseingang)\S*\s*(girocard\s*)?/i,'').replace(/\s+/g,' ').trim().slice(0,60)}
+  x.empf=x.desc.replace(/\b(EREF|MREF|CRED|KREF|IBAN|BIC|PN|ABWA|ABWE|SVWZ)[:+]\s*\S+/gi,'').replace(/^(SEPA-)?(Basis)?(Lastschrift|Kartenzahlung|Überweisung|Gutschrift|Dauerauftrag|Zahlungseingang)\S*\s*(girocard\s*)?/i,'').replace(/\s+/g,' ').trim().slice(0,60);x.kat=ruleKat(x.empf,x.sign)||x.kat}
  return{year,iban,bank,tx};
 }
 function hashId(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return 'imp_'+(h>>>0).toString(36)}
@@ -839,7 +886,8 @@ let seen=new Set();
 const impKey=(x,k)=>k+'|'+x.datum+'|'+x.betrag+'|'+x.desc+'|'+(x.c||0);
 const impId=(x,k)=>hashId(k+x.datum+x.betrag+x.desc+(x.c?'#'+x.c:''));
 function isDup(x,konto){
- if(S.buch[impId(x,konto)])return 'schon importiert';
+ {const h=impId(x,konto);if(S.buch[h]||Object.values(S.buch).some(b=>b.gegen===h))return 'schon importiert'}
+ if(x.sign==='ein'&&Object.values(S.buch).some(b=>isInternal(b)&&b.ziel===konto&&Math.abs(b.betrag-x.betrag)<0.005&&dayDiff(b.datum,x.datum)<=4))return 'schon als Umbuchung gebucht?';
  if(Object.entries(S.buch).some(([id,b])=>id.startsWith('d_')&&(b.konto||kontoNames()[0])===konto&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=5&&nameKey(b).length>2&&nameKey(b)===nameKey(x)))return 'schon als Dauerauftrag gebucht?';
  if(Object.values(S.buch).some(b=>(b.konto||kontoNames()[0])===konto&&Math.abs(b.betrag-x.betrag)<0.005&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=3))return 'schon vorhanden?';
  if(seen.has(impKey(x,konto)))return 'doppelt in den PDFs';
@@ -863,8 +911,8 @@ $('impList').addEventListener('input',e=>{const t=e.target;
  const r=t.closest('.ir');if(!r)return;const x=imp.files[+r.dataset.f].tx[+r.dataset.i];
  if(t.classList.contains('ion')){x.on=t.checked;renderImp()}
  else if(t.classList.contains('idesc'))x.empf=t.value;
- else if(t.classList.contains('ikat'))x.kat=t.value;
- else if(t.classList.contains('ityp')){x.sign=t.value;x.kat=(x.sign==='ein'?S.meta.catIn:S.meta.catOut)[0];renderImp()}});
+ else if(t.classList.contains('ikat')){x.kat=t.value;x.km=true;const k=ruleKey(x.empf,x.sign);if(k)for(const f of imp.files)for(const y of f.tx)if(!y.km&&y.sign===x.sign&&ruleKey(y.empf,y.sign)===k)y.kat=x.kat;renderImp()}
+ else if(t.classList.contains('ityp')){x.sign=t.value;x.kat=ruleKat(x.empf,x.sign)||'Sonstiges';x.km=false;renderImp()}});
 $('impBtn').onclick=()=>$('impFile').click();
 $('impFile').onchange=async e=>{const files=[...e.target.files];e.target.value='';if(!files.length)return;
  let lib;try{toast(files.length>1?files.length+' Kontoauszüge werden gelesen …':'Kontoauszug wird gelesen …');lib=await loadPdfJs()}catch(err){return toast('PDF-Leser konnte nicht geladen werden (Internet nötig)')}
@@ -884,7 +932,8 @@ $('impfrm').addEventListener('submit',async e=>{e.preventDefault();let n=0;const
     await store.set('buch',impId(x,f.konto),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto:f.konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++;per[f.konto]=(per[f.konto]||0)+1}}
   const ib={...(S.meta.iban||{})};let ch=false;for(const f of imp.files)if(f.iban&&ib[f.iban]!==f.konto){ib[f.iban]=f.konto;ch=true}
   if(ch){const m={...S.meta,iban:ib};await store.meta(m);S.meta=m}
-  $('impdlg').close();render();{const ns=renderSugg();toast(n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', ')+(ns?' · '+ns+(ns===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' erkannt (Reiter Dauer)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
+  await learn(imp.files.flatMap(f=>f.tx.filter(x=>x.on&&x.km).map(x=>[x.empf,x.sign,x.kat])));
+  $('impdlg').close();render();{const nu=transfers().length,ns=renderSugg();toast(n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', ')+(ns?' · '+ns+(ns===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' erkannt (Reiter Dauer)':'')+(nu?' · '+nu+(nu===1?' mögliche Umbuchung':' mögliche Umbuchungen')+' (Reiter Buchungen)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
 
 /* ---------- Berichte ---------- */
 const QN=['1. Quartal','2. Quartal','3. Quartal','4. Quartal'];
