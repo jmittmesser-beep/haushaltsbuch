@@ -34,6 +34,7 @@ main{padding:16px;max-width:1000px;margin:0 auto 110px}
 .ib{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:var(--bg);cursor:pointer;font-size:20px;line-height:1}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 #umbBox,#dsuggBox{scroll-margin-top:90px}#umbBox{margin-bottom:14px}
+#selBar{position:sticky;bottom:16px;z-index:5;display:grid;grid-template-columns:auto 1fr 1fr auto;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 6px 24px #0003}#selBar.hidden{display:none}#selBar select{min-width:0;width:100%}body.sel .fab{display:none}#all.sel li[data-b]{grid-template-columns:auto auto minmax(0,1fr) auto}#all .sck{width:20px;height:20px;min-height:0;margin:0;pointer-events:none}@media(max-width:759px){#selBar{grid-template-columns:1fr auto;bottom:calc(76px + env(safe-area-inset-bottom))}#selBar select{grid-row:2}}
 .chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none}.chips:empty{display:none}.chip{flex:none;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;font-size:.9rem;padding:6px 14px;border-radius:999px;cursor:pointer}.chip[aria-selected=true]{background:#0f1e3a;color:#fff;border-color:#0f1e3a}
 .pk{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(4,minmax(0,1fr));gap:8px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline;cursor:pointer}.pk span{text-align:right}.pkh{font-size:.75rem;opacity:.65;border-top:0;cursor:default;padding-top:0}
 @media(max-width:520px){.pk{grid-template-columns:1fr 1fr}.pk b{grid-column:1/-1}.pk span{text-align:left}.pk span::before{content:attr(data-l)}.pkh{display:none}}
@@ -264,11 +265,13 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <section style="--c:var(--red)"><h3>Ausgaben nach Kategorie</h3><div class="bars" id="cats"></div></section>
 <section style="--c:var(--amber)"><h3>Als Nächstes fällig</h3><ul class="list" id="due"></ul></section>
 </div>
+<section style="--c:var(--blue)" id="fcBox"><h3>Vorschau</h3><div id="fc"></div><p class="m">Gerechnet mit deinen Daueraufträgen und schon eingetragenen späteren Buchungen. Einkäufe und andere spontane Ausgaben sind nicht dabei.</p></section>
 <section style="--c:var(--blk)" id="perKBox"><h3>Nach Konto</h3><div id="perK"></div></section>
 <section style="--c:var(--blue)"><h3>Letzte Buchungen im Monat</h3><ul class="list" id="recent"></ul></section>
 </div>
 
 <div id="v-buchungen" class="hidden">
+<div class="tools" style="margin:0 0 12px"><button class="btn" id="impBtn">Kontoauszüge (PDF) importieren</button></div>
 <section id="umbBox" class="hidden"><h3>Mögliche Umbuchungen</h3><p class="m">Gleicher Betrag, von einem deiner Konten ab und auf einem anderen drauf. Als Umbuchung zählt das Geld nicht als Einnahme oder Ausgabe.</p><div id="umbList"></div></section>
 <div class="chips" id="bK" aria-label="Konto"></div>
 <div id="bKsum" class="m" style="margin:-4px 0 10px"></div>
@@ -277,8 +280,10 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <select id="fTyp" aria-label="Art"><option value="">Alle Arten</option><option value="ein">Einnahmen</option><option value="aus">Ausgaben</option><option value="ueb">Überweisungen</option><option value="imp">Aus Kontoauszug importiert</option></select>
 <select id="fMon" aria-label="Zeitraum"></select>
 </div>
+<div class="tools" style="margin-bottom:4px"><button class="btn ghost" id="selBtn">Mehrere auswählen</button><button class="btn ghost hidden" id="selAll">Alle auswählen</button></div>
 <ul class="list" id="all"></ul>
-<div class="tools" style="margin-top:16px"><button class="btn" id="impBtn">Kontoauszüge (PDF) importieren</button><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
+<div id="selBar" class="hidden"><b id="selN"></b><select id="selKat" aria-label="Kategorie ändern"></select><select id="selKonto" aria-label="Konto ändern"></select><button class="btn danger" id="selDel">Löschen</button></div>
+<div class="tools" style="margin-top:16px"><button class="btn ghost" id="csv">Als CSV kopieren</button></div>
 <input type="file" id="impFile" accept="application/pdf,.pdf" multiple class="hidden">
 <p class="m">Der Kontoauszug wird nur auf deinem Gerät gelesen und nirgends hochgeladen. Übernommen werden nur die Buchungen, die du bestätigst.</p>
 </div>
@@ -531,6 +536,14 @@ function li(id,b,kind){
 }
 
 let ovK='';
+// Einnahmen und Ausgaben nach heute: Rest dieses Monats und nächster Monat
+function fcast(t,k,effK){
+ const y=+t.slice(0,4),m=+t.slice(5,7),out=[0,1].map(n=>{const d=new Date(y,m+n,0);return{end:ymd(d),name:MON[d.getMonth()],i:0,o:0}});
+ const add=(datum,b)=>{if(datum<=t||datum>out[1].end)return;const e=effK(b,k),p=datum<=out[0].end?out[0]:out[1];if(e>0)p.i+=e;else p.o-=e};
+ for(const b of Object.values(S.buch))add(b.datum,b);
+ for(const d of Object.values(S.dauer))for(let n=0;n<2000;n++){const o=occ(d,n);if(o>out[1].end||(d.ende&&o>d.ende))break;if(o>(d.bis||''))add(o,d)}
+ return out;
+}
 function render(){
  const all=Object.values(loaded).every(Boolean);
  status(all?Object.keys(S.buch).length+' Buchungen · gespeichert '+store.name:'Lädt …');
@@ -562,6 +575,7 @@ function render(){
  const shown=rows.slice(0,300);
  {let i=0,o=0;for(const[,b]of rows){const e=effK(b,ovK);if(e>0)i+=e;else o-=e}$('bKsum').textContent=rows.length+' Buchungen'+(ovK?' auf '+ovK:'')+' · Einnahmen '+fmt(i)+' · Ausgaben '+fmt(o)+' · Saldo '+fmt(i-o)}
  $('all').innerHTML=shown.length?shown.map(([id,b])=>li(id,b,'b')).join('')+(rows.length>300?`<li class="empty" style="display:block">… und ${rows.length-300} weitere. Filter nutzen.</li>`:''):'<li class="empty" style="display:block;cursor:default">Keine passenden Buchungen.</li>';
+ renderSel(rows);
  // Dauer
  const de=Object.entries(S.dauer).sort((a,b)=>(b[1].betrag-a[1].betrag));
  const iv={1:'monatlich',3:'vierteljährlich',6:'halbjährlich',12:'jährlich',w:'wöchentlich'};
@@ -582,6 +596,12 @@ function render(){
  const kid=Object.fromEntries(Object.entries(S.konten).map(([id,k])=>[k.name,id]));
  const sum=Object.values(bal).reduce((a,b)=>a+b,0);
  $('klist').innerHTML=Object.entries(bal).map(([n,v])=>`<div class="acc" ${kid[n]?`data-k="${esc(kid[n])}" style="cursor:pointer"`:''}><span class="t">${esc(n)}</span><b class="num ${v<0?'out':''}">${fmt(v)}</b></div>`).join('')+`<div class="acc"><b>Gesamt</b><b class="num ${sum<0?'out':''}">${fmt(sum)}</b></div>`;
+ { // Vorschau: Kontostand heute + was bis Monatsende noch kommt und abgeht
+  $('fcBox').classList.toggle('hidden',month!==t.slice(0,7));
+  const f=fcast(t,ovK,effK),now=ovK?bal[ovK]||0:sum,line=(l,v,c,b)=>`<div class="acc">${b?'<b>'+l+'</b>':'<span>'+l+'</span>'}<b class="num ${c}">${v}</b></div>`;
+  $('fc').innerHTML=line('Kontostand heute',fmt(now),now<0?'out':'')+f.map((p,i)=>{const e=now+f.slice(0,i+1).reduce((a,x)=>a+x.i-x.o,0);
+   return line((i?'Im '+p.name:'Bis Monatsende')+' kommt noch','+'+fmt(p.i),'in')+line((i?'Im '+p.name:'Bis Monatsende')+' geht noch ab','−'+fmt(p.o),'out')+line('Voraussichtlich am '+dDE(p.end),fmt(e),e<0?'out':'',1)}).join('');
+ }
  { const mAll=Object.values(S.buch).filter(b=>b.datum.startsWith(month));
   const ks=ovK?[ovK]:kn;$('perKBox').classList.toggle('hidden',kn.length<2);
   $('perK').innerHTML=`<div class="pk pkh"><span></span><span>Einnahmen</span><span>Ausgaben</span><span>Saldo Monat</span><span>Kontostand</span></div>`+ks.map(k=>{let i=0,o=0;for(const b of mAll){const e=effK(b,k);if(e>0)i+=e;else o-=e}
@@ -592,7 +612,7 @@ function render(){
 }
 
 /* ---------- Ansichten ---------- */
-function show(v){view=v;if(v==='berichte')fillPer();for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.v===v);for(const x of['uebersicht','buchungen','dauer','berichte','konten'])$('v-'+x).classList.toggle('hidden',x!==v)}
+function show(v){view=v;if(sel&&v!=='buchungen'){sel=null;render()}if(v==='berichte')fillPer();for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.v===v);for(const x of['uebersicht','buchungen','dauer','berichte','konten'])$('v-'+x).classList.toggle('hidden',x!==v)}
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.v)});
 const shift=k=>{const[y,m]=month.split('-').map(Number);const d=new Date(y,m-1+k,1);month=d.getFullYear()+'-'+pad(d.getMonth()+1);render()};
 $('prev').onclick=()=>shift(-1);$('next').onclick=()=>shift(1);
@@ -742,6 +762,33 @@ function showBak(){let d='';try{d=localStorage.getItem('hbBak')||''}catch(e){}$(
 showBak();
 
 document.addEventListener('click',e=>{const bk=e.target.closest('[data-bk]');if(bk){ovK=bk.dataset.bk;render();return}const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
+
+/* ---------- Mehrere Buchungen auf einmal ändern ---------- */
+let sel=null,selRows=[],delArm=false;
+function renderSel(rows){selRows=rows.map(r=>r[0]);const on=!!sel;
+ document.body.classList.toggle('sel',on&&view==='buchungen');$('all').classList.toggle('sel',on);$('selBar').classList.toggle('hidden',!on);$('selAll').classList.toggle('hidden',!on);
+ $('selBtn').textContent=on?'Auswahl beenden':'Mehrere auswählen';delArm=false;$('selDel').textContent='Löschen';if(!on)return;
+ // nur was gerade gefiltert sichtbar ist, bleibt ausgewählt
+ const vis=new Set(selRows);sel=new Set([...sel].filter(i=>vis.has(i)));
+ for(const l of $('all').querySelectorAll('[data-b]'))l.insertAdjacentHTML('afterbegin',`<input type="checkbox" class="sck" tabindex="-1" aria-label="ausgewählt" ${sel.has(l.dataset.b)?'checked':''}>`);
+ $('selN').textContent=sel.size+' ausgewählt';$('selAll').textContent=sel.size&&sel.size===selRows.length?'Keine auswählen':'Alle '+selRows.length+' auswählen';
+ const og=(n,p,l)=>`<optgroup label="${n}">${l.map(c=>`<option value="${p}|${esc(c)}">${esc(c)}</option>`).join('')}</optgroup>`;
+ $('selKat').innerHTML='<option value="">Kategorie …</option>'+og('Ausgaben','aus',S.meta.catOut)+og('Einnahmen','ein',S.meta.catIn);
+ $('selKonto').innerHTML='<option value="">Konto …</option>'+kontoNames().map(k=>`<option>${esc(k)}</option>`).join('');
+ for(const i of['selKat','selKonto','selDel'])$(i).disabled=!sel.size}
+$('selBtn').onclick=()=>{sel=sel?null:new Set();render()};
+$('selAll').onclick=()=>{sel=new Set(sel.size===selRows.length?[]:selRows);render()};
+$('all').addEventListener('click',e=>{if(!sel)return;const l=e.target.closest('[data-b]');if(!l)return;e.stopPropagation();const i=l.dataset.b;if(sel.has(i))sel.delete(i);else sel.add(i);render()});
+// fn liefert die geänderte Buchung oder null (passt nicht, wird ausgelassen)
+async function bulk(fn,text,after){const old=[],meta=S.meta;let skip=0;
+ try{for(const i of[...sel]){const b=S.buch[i];if(!b)continue;const n=fn(b);if(!n){skip++;continue}old.push([i,b]);if(n==='del')await store.del('buch',i);else await store.set('buch',i,n)}
+  if(after)await after(old.map(o=>o[1]))}catch(err){render();return toast('Speichern fehlgeschlagen: '+(err?.message||err))}
+ sel=null;render();
+ toast((old.length===1?'1 Buchung ':old.length+' Buchungen ')+text+(skip?' · '+skip+' ausgelassen (passt nicht)':''),old.length?async()=>{for(const[i,b]of old)await store.set('buch',i,b);if(S.meta!==meta){await store.meta(meta);S.meta=meta}}:null,null,12000)}
+$('selKat').onchange=e=>{const v=e.target.value;if(!v)return;const p=v.indexOf('|'),typ=v.slice(0,p),kat=v.slice(p+1);
+ bulk(b=>isInternal(b)||(b.typ==='ein')!==(typ==='ein')?null:{...b,kat},'auf „'+kat+'“ geändert',l=>learn(l.filter(b=>b.empf).map(b=>[b.empf,b.typ,kat])))};
+$('selKonto').onchange=e=>{const k=e.target.value;if(k)bulk(b=>b.ziel===k?null:{...b,konto:k},'auf Konto „'+k+'“ geändert')};
+$('selDel').onclick=()=>{if(!delArm){delArm=true;$('selDel').textContent=sel.size+' wirklich löschen?';return}bulk(()=>'del','gelöscht')};
 
 /* ---------- Kategorien je Empfänger merken ---------- */
 const BRAND=/^(rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|rossmann|dm|aral|shell|esso|jet|total|telekom|vodafone|congstar|netflix|spotify|disney|zalando|deichmann|lieferando|ikea|obi|bauhaus|hornbach)(?= |$)/;
