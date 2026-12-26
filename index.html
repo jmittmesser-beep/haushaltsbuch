@@ -33,6 +33,9 @@ main{padding:16px;max-width:1000px;margin:0 auto 110px}
 .month h2{flex:1;text-align:center;margin:0;font-size:22px}
 .ib{width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:var(--bg);cursor:pointer;font-size:20px;line-height:1}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none}.chips:empty{display:none}.chip{flex:none;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;font-size:.9rem;padding:6px 14px;border-radius:999px;cursor:pointer}.chip[aria-selected=true]{background:#0f1e3a;color:#fff;border-color:#0f1e3a}
+.pk{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(4,minmax(0,1fr));gap:8px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline;cursor:pointer}.pk span{text-align:right}.pkh{font-size:.75rem;opacity:.65;border-top:0;cursor:default;padding-top:0}
+@media(max-width:520px){.pk{grid-template-columns:1fr 1fr}.pk b{grid-column:1/-1}.pk span{text-align:left}.pk span::before{content:attr(data-l)}.pkh{display:none}}
 .kpi{border-left:8px solid;padding:6px 0 6px 12px}
 .kpi b{display:block;font-size:clamp(20px,4.5vw,32px);font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
 .kpi span{color:var(--mut);font-size:14px}
@@ -249,6 +252,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <main>
 <div id="v-uebersicht">
 <div class="month"><button class="ib" id="prev" aria-label="Vormonat">‹</button><h2 id="mname"></h2><button class="ib" id="next" aria-label="Nächster Monat">›</button></div>
+<div class="chips" id="ovK" role="tablist" aria-label="Konto"></div>
 <div class="kpis hero">
 <div class="kpi" style="border-color:var(--green)"><span>Einnahmen</span><b id="k-in" class="in"></b></div>
 <div class="kpi" style="border-color:var(--red)"><span>Ausgaben</span><b id="k-out" class="out"></b></div>
@@ -258,6 +262,7 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 <section style="--c:var(--red)"><h3>Ausgaben nach Kategorie</h3><div class="bars" id="cats"></div></section>
 <section style="--c:var(--amber)"><h3>Als Nächstes fällig</h3><ul class="list" id="due"></ul></section>
 </div>
+<section style="--c:var(--blk)" id="perKBox"><h3>Nach Konto</h3><div id="perK"></div></section>
 <section style="--c:var(--blue)"><h3>Letzte Buchungen im Monat</h3><ul class="list" id="recent"></ul></section>
 </div>
 
@@ -518,6 +523,7 @@ function li(id,b,kind){
  return `<li data-${kind}="${esc(id)}"><i class="dot" style="--c:${color(b)}">${esc(((b.typ==='ueb'?'⇄':(b.kat||label(b)||'?')).trim()[0]||'?').toUpperCase())}</i><div><div class="t"><span class="tn">${esc(label(b))}</span>${rh(b)?'<span class="badge">'+rh(b)+'</span>':''}${b.notiz==='Import Kontoauszug'?'<span class="badge">Import</span>':''}</div><div class="m">${sub}</div></div><div class="num ${cls}">${sign}${fmt(b.betrag)}</div></li>`;
 }
 
+let ovK='';
 function render(){
  const all=Object.values(loaded).every(Boolean);
  status(all?Object.keys(S.buch).length+' Buchungen · gespeichert '+store.name:'Lädt …');
@@ -525,15 +531,18 @@ function render(){
  // Übersicht
  const[y,m]=month.split('-').map(Number);
  $('mname').textContent=MON[m-1]+' '+y;
- const mb=sorted().filter(([,b])=>b.datum.startsWith(month));
+ const kn=kontoNames();if(ovK&&!kn.includes(ovK))ovK='';
+ $('ovK').innerHTML=kn.length>1?['',...kn].map(k=>`<button class="chip" data-ok="${esc(k)}" aria-selected="${k===ovK}">${k?esc(k):'Alle Konten'}</button>`).join(''):'';
+ const effK=(b,k)=>!k?effect(b):((b.konto||kn[0])===k?(b.typ==='ein'?b.betrag:-b.betrag):0)+(isInternal(b)&&b.ziel===k?b.betrag:0);
+ const mb=sorted().filter(([,b])=>b.datum.startsWith(month)&&(!ovK||(b.konto||kn[0])===ovK||b.ziel===ovK));
  let inn=0,out=0;const cats={};
- for(const[,b]of mb){const e=effect(b);if(e>0)inn+=e;else if(e<0){out-=e;const c=b.kat||'Sonstiges';cats[c]=(cats[c]||0)-e}}
+ for(const[,b]of mb){const e=effK(b,ovK);if(e>0)inn+=e;else if(e<0){out-=e;const c=b.kat||'Sonstiges';cats[c]=(cats[c]||0)-e}}
  $('k-in').textContent=fmt(inn);$('k-out').textContent=fmt(out);
  $('k-sal').textContent=fmt(inn-out);$('k-sal').className=inn-out<0?'out':'';
  const ce=Object.entries(cats).sort((a,b)=>b[1]-a[1]),mx=ce[0]?.[1]||1;
  $('cats').innerHTML=ce.length?ce.map(([c,v])=>`<div><span>${esc(c)}</span><em style="width:${Math.max(2,v/mx*100)}%"></em><span class="num">${fmt(v)}</span></div>`).join(''):'<p class="empty">Noch keine Ausgaben in diesem Monat.</p>';
  $('recent').innerHTML=mb.length?mb.slice(0,8).map(([id,b])=>li(id,b,'b')).join(''):'<li class="empty" style="display:block;cursor:default">Keine Buchungen. Tippe auf + um zu beginnen.</li>';
- const t=today(),due=Object.entries(S.dauer).map(([id,d])=>[id,d,nextOcc(d,t)]).filter(x=>x[2]).sort((a,b)=>a[2].localeCompare(b[2])).slice(0,6);
+ const t=today(),due=Object.entries(S.dauer).map(([id,d])=>[id,d,nextOcc(d,t)]).filter(x=>x[2]&&(!ovK||(x[1].konto||kn[0])===ovK||x[1].ziel===ovK)).sort((a,b)=>a[2].localeCompare(b[2])).slice(0,6);
  $('due').innerHTML=due.length?due.map(([id,d,o])=>li(id,{...d,datum:o,dauer:0},'d')).join(''):'<li class="empty" style="display:block;cursor:default">Keine Daueraufträge angelegt.</li>';
  // Buchungen
  const months=[...new Set(Object.values(S.buch).map(b=>b.datum.slice(0,7)))].sort().reverse();
@@ -564,6 +573,10 @@ function render(){
  const kid=Object.fromEntries(Object.entries(S.konten).map(([id,k])=>[k.name,id]));
  const sum=Object.values(bal).reduce((a,b)=>a+b,0);
  $('klist').innerHTML=Object.entries(bal).map(([n,v])=>`<div class="acc" ${kid[n]?`data-k="${esc(kid[n])}" style="cursor:pointer"`:''}><span class="t">${esc(n)}</span><b class="num ${v<0?'out':''}">${fmt(v)}</b></div>`).join('')+`<div class="acc"><b>Gesamt</b><b class="num ${sum<0?'out':''}">${fmt(sum)}</b></div>`;
+ { const mAll=Object.values(S.buch).filter(b=>b.datum.startsWith(month));
+  const ks=ovK?[ovK]:kn;$('perKBox').classList.toggle('hidden',kn.length<2);
+  $('perK').innerHTML=`<div class="pk pkh"><span></span><span>Einnahmen</span><span>Ausgaben</span><span>Saldo Monat</span><span>Kontostand</span></div>`+ks.map(k=>{let i=0,o=0;for(const b of mAll){const e=effK(b,k);if(e>0)i+=e;else o-=e}
+   return `<div class="pk" data-ok="${esc(k)}"><b>${esc(k)}</b><span class="num in" data-l="Ein ">${fmt(i)}</span><span class="num out" data-l="Aus ">${fmt(o)}</span><span class="num ${i-o<0?'out':''}" data-l="Saldo ">${fmt(i-o)}</span><span class="num ${(bal[k]||0)<0?'out':''}" data-l="Stand ">${fmt(bal[k]||0)}</span></div>`}).join('') }
  if(view==='berichte')fillPer();
  renderSugg();
  $('catOut').textContent=S.meta.catOut.join(', ');$('catIn').textContent=S.meta.catIn.join(', ');
@@ -712,6 +725,8 @@ $('imp').onchange=async e=>{
 };
 function showBak(){let d='';try{d=localStorage.getItem('hbBak')||''}catch(e){}$('lastBak').textContent=d?'Letztes Backup: '+dDE(d):'Noch kein Backup gespeichert.'}
 showBak();
+
+document.addEventListener('click',e=>{const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
 
 /* ---------- Wiederkehrende Zahlungen erkennen ---------- */
 const nameKey=b=>(b.empf||b.kat||'').toLowerCase().replace(/[^a-zäöüß ]/g,' ').replace(/\b(gmbh|ag|eg|kg|se|ab|e v|ev|und|the|mbh|co)\b/g,' ').replace(/\s+/g,' ').trim().split(' ').slice(0,2).join(' ');
