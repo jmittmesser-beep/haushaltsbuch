@@ -267,6 +267,8 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 </div>
 
 <div id="v-buchungen" class="hidden">
+<div class="chips" id="bK" aria-label="Konto"></div>
+<div id="bKsum" class="m" style="margin:-4px 0 10px"></div>
 <div class="tools">
 <input id="q" type="search" placeholder="Suchen (Notiz, Kategorie, Empfänger)" aria-label="Suchen">
 <select id="fTyp" aria-label="Art"><option value="">Alle Arten</option><option value="ein">Einnahmen</option><option value="aus">Ausgaben</option><option value="ueb">Überweisungen</option><option value="imp">Aus Kontoauszug importiert</option></select>
@@ -549,9 +551,11 @@ function render(){
  const fm=$('fMon').value;
  $('fMon').innerHTML='<option value="">Alle Monate</option>'+months.map(x=>{const[a,b]=x.split('-');return `<option value="${x}">${MON[b-1]} ${a}</option>`}).join('');
  $('fMon').value=months.includes(fm)?fm:'';
+ $('bK').innerHTML=kn.length>1?['',...kn].map(k=>`<button class="chip" data-bk="${esc(k)}" aria-selected="${k===ovK}">${k?esc(k):'Alle Konten'}</button>`).join(''):'';
  const q=$('q').value.trim().toLowerCase(),ft=$('fTyp').value,fmo=$('fMon').value;
- const rows=sorted().filter(([,b])=>(!ft||(ft==='imp'?b.notiz==='Import Kontoauszug':b.typ===ft))&&(!fmo||b.datum.startsWith(fmo))&&(!q||[b.kat,b.notiz,b.empf,b.konto,b.ziel].join(' ').toLowerCase().includes(q)));
+ const rows=sorted().filter(([,b])=>(!ovK||(b.konto||kn[0])===ovK||b.ziel===ovK)&&(!ft||(ft==='imp'?b.notiz==='Import Kontoauszug':b.typ===ft))&&(!fmo||b.datum.startsWith(fmo))&&(!q||[b.kat,b.notiz,b.empf,b.konto,b.ziel].join(' ').toLowerCase().includes(q)));
  const shown=rows.slice(0,300);
+ {let i=0,o=0;for(const[,b]of rows){const e=effK(b,ovK);if(e>0)i+=e;else o-=e}$('bKsum').textContent=rows.length+' Buchungen'+(ovK?' auf '+ovK:'')+' · Einnahmen '+fmt(i)+' · Ausgaben '+fmt(o)+' · Saldo '+fmt(i-o)}
  $('all').innerHTML=shown.length?shown.map(([id,b])=>li(id,b,'b')).join('')+(rows.length>300?`<li class="empty" style="display:block">… und ${rows.length-300} weitere. Filter nutzen.</li>`:''):'<li class="empty" style="display:block;cursor:default">Keine passenden Buchungen.</li>';
  // Dauer
  const de=Object.entries(S.dauer).sort((a,b)=>(b[1].betrag-a[1].betrag));
@@ -726,7 +730,7 @@ $('imp').onchange=async e=>{
 function showBak(){let d='';try{d=localStorage.getItem('hbBak')||''}catch(e){}$('lastBak').textContent=d?'Letztes Backup: '+dDE(d):'Noch kein Backup gespeichert.'}
 showBak();
 
-document.addEventListener('click',e=>{const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
+document.addEventListener('click',e=>{const bk=e.target.closest('[data-bk]');if(bk){ovK=bk.dataset.bk;render();return}const c=e.target.closest('[data-ok]');if(!c)return;ovK=c.dataset.ok===ovK&&c.classList.contains('pk')?'':c.dataset.ok;render()});
 
 /* ---------- Wiederkehrende Zahlungen erkennen ---------- */
 const nameKey=b=>(b.empf||b.kat||'').toLowerCase().replace(/[^a-zäöüß ]/g,' ').replace(/\b(gmbh|ag|eg|kg|se|ab|e v|ev|und|the|mbh|co)\b/g,' ').replace(/\s+/g,' ').trim().split(' ').slice(0,2).join(' ');
