@@ -331,8 +331,10 @@ dialog#impdlg{width:min(720px,calc(100vw - 16px))}
 </div>
 <div id="dauerBox" class="row">
 <label class="f">Wiederholung<select id="intv"><option value="" id="optOnce">einmalig</option><option value="1">monatlich</option><option value="3">vierteljährlich</option><option value="6">halbjährlich</option><option value="12">jährlich</option><option value="w">wöchentlich</option></select></label>
+<label class="f hidden" id="lNext">Nächste Abbuchung am<input id="naechst" type="date"></label>
 <label class="f" id="lEnde">Endet am (optional)<input id="ende" type="date"></label>
 </div>
+<p class="m hidden" id="hNext">Diese Buchung bleibt wie sie ist. Ab dem Datum „Nächste Abbuchung“ wird sie als Dauerauftrag automatisch gebucht (Reiter Dauer).</p>
 <div class="row">
 <label class="f" id="lZiel">An<select id="ziel"></select></label>
 <label class="f" id="lKat">Kategorie<select id="kat"></select></label>
@@ -602,8 +604,8 @@ function openForm(kind,id,preset){
  $('ziel').value='';opts($('ziel'),kontoNames().filter(x=>x!==$('konto').value),o.ziel,'Andere Person / Firma');
  $('empf').value=o.empf||'';$('notiz').value=o.notiz||'';
  $('optOnce').hidden=$('optOnce').disabled=isD;
- $('intv').value=isD?(o.intv||'1'):'';$('ende').value=o.ende||'';
- $('dauerBox').classList.toggle('hidden',!isD&&!!id);
+ $('intv').value=isD?(o.intv||'1'):'';$('ende').value=o.ende||'';$('naechst').value='';
+ $('dauerBox').classList.toggle('hidden',!isD&&!!id&&!!o.dauer);
  syncIntv();
  $('del').classList.toggle('hidden',!id);
  sync();
@@ -615,6 +617,8 @@ function addNewOpt(){$('konto').insertAdjacentHTML('beforeend','<option value="_
 $('konto').addEventListener('change',()=>{if($('konto').value==='__new'){$('konto').value=prevKonto;kFromForm=true;openK(null)}else prevKonto=$('konto').value});
 for(const i of['t-ein','t-aus','t-ueb','konto','ziel'])$(i).addEventListener('change',sync);
 function syncIntv(){const once=!$('intv').value;$('lEnde').classList.toggle('hidden',once);
+ const ex=!!(edit&&edit.kind==='b'&&edit.id);$('lNext').classList.toggle('hidden',once||!ex);$('hNext').classList.toggle('hidden',once||!ex);
+ if(ex&&!once)$('naechst').value=occ({start:$('datum').value||today(),intv:$('intv').value},1);
  if(edit&&edit.kind==='b'&&!edit.id){$('dTitle').textContent=once?'Neue Buchung':'Neuer Dauerauftrag';$('lDatum').firstChild.textContent=once?'Datum':'Erste Ausführung'}}
 $('intv').addEventListener('change',syncIntv);
 $('fab').onclick=()=>openForm(view==='dauer'?'d':'b');
@@ -643,7 +647,11 @@ $('frm').addEventListener('submit',async e=>{
   }else{
    const b={...o,datum:$('datum').value||today()};
    if(id&&S.buch[id]?.dauer)b.dauer=S.buch[id].dauer;
+   let nd=null;
+   if(id&&$('intv').value&&!b.dauer){const did=uid();nd=did;b.dauer=did;
+    await store.set('dauer',did,{...o,notiz:o.notiz==='Import Kontoauszug'?'':o.notiz,start:$('naechst').value||occ({start:b.datum,intv:$('intv').value},1),intv:$('intv').value,ende:$('ende').value||'',bis:''})}
    await store.set('buch',id||uid(),b);
+   if(nd){$('dlg').close();autoBook();render();toast('Dauerauftrag angelegt ('+RH[$('intv').value]+', nächste Abbuchung '+dDE(S.dauer[nd]?.start||'')+')');return}
    if(!id)month=b.datum.slice(0,7);
   }
   $('dlg').close();
