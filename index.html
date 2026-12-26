@@ -691,7 +691,7 @@ $('frm').addEventListener('submit',async e=>{
   }else{
    const b={...o,datum:$('datum').value||today()};
    if(id&&S.dauer[S.buch[id]?.dauer])b.dauer=S.buch[id].dauer;
-   if(id&&S.buch[id]?.gegen&&isInternal(b))b.gegen=S.buch[id].gegen;
+   if(id&&S.buch[id]?.gegen&&(isInternal(b)||id.startsWith('d_')))b.gegen=S.buch[id].gegen;
    const alt=id?S.buch[id]:null;let nd=null;
    if(id&&$('intv').value&&!b.dauer){const did=uid();nd=did;b.dauer=did;
     await store.set('dauer',did,{...o,notiz:o.notiz==='Import Kontoauszug'?'':o.notiz,start:$('naechst').value||occ({start:b.datum,intv:$('intv').value},1),intv:$('intv').value,ende:$('ende').value||'',bis:''})}
@@ -851,17 +851,24 @@ $('umbHint').onclick=()=>{ovK='';document.querySelector('[data-v=buchungen]').cl
 
 /* ---------- Wiederkehrende Zahlungen erkennen ---------- */
 const nameKey=b=>(b.empf||b.kat||'').toLowerCase().replace(/[^a-zäöüß ]/g,' ').replace(/\b(gmbh|ag|eg|kg|se|ab|e v|ev|und|the|mbh|co)\b/g,' ').replace(/\s+/g,' ').trim().split(' ').slice(0,2).join(' ');
-const ignKey=g=>g.konto+'|'+g.typ+'|'+g.key;
+const ignKey=g=>g.konto+'|'+g.typ+'|'+g.key+(g.tag?'|'+g.tag:'');
+// Abstand zweier Tage im Monat, der 30. und der 1. liegen nebeneinander
+const tagDiff=(a,b)=>{const d=Math.abs(+a.slice(8)-+b.slice(8));return Math.min(d,30-d<0?0:30-d)};
 function ignored(){try{return JSON.parse(localStorage.getItem('hbIgnore')||'[]')}catch(e){return[]}}
 function suggestions(){
  const groups={};
  for(const b of Object.values(S.buch)){if(b.dauer||b.typ==='ueb')continue;const key=nameKey(b);if(key.length<3)continue;
   const g=groups[b.konto+'|'+b.typ+'|'+key]||(groups[b.konto+'|'+b.typ+'|'+key]={konto:b.konto||kontoNames()[0],typ:b.typ,key,items:[]});g.items.push(b)}
  const ign=ignored(),out=[];
- for(const g of Object.values(groups)){const sal=g.typ==='ein'&&g.items.some(b=>b.kat==='Gehalt');if(g.items.length<(sal?1:2)||ign.includes(ignKey(g)))continue;
+ for(const g of Object.values(groups)){const sal=g.typ==='ein'&&g.items.some(b=>b.kat==='Gehalt');if(g.items.length<(sal?1:2)||!sal&&ign.includes(ignKey(g)))continue;
   g.items.sort((a,b)=>a.datum.localeCompare(b.datum));g.sal=sal;
-  if(sal){const last=g.items[g.items.length-1];if(Object.values(S.dauer).some(d=>(d.konto||kontoNames()[0])===g.konto&&d.typ==='ein'&&nameKey(d)===g.key))continue;
-   out.push({g,intv:'1',last,next:occ({start:last.datum,intv:'1'},1),betrag:last.betrag,n:g.items.length});continue}
+  if(sal){ // Gehalt kann in zwei Teilen kommen (Abschlag und Rest): nach Tag im Monat trennen
+   let cl=[];for(const b of g.items){const c=cl.find(c=>tagDiff(c[c.length-1].datum,b.datum)<=6);if(c)c.push(b);else cl.push([b])}
+   if(cl.some(c=>c.length>2))cl=cl.filter(c=>c.length>1);
+   const med=c=>c.map(b=>b.betrag).sort((a,b)=>a-b)[Math.floor(c.length/2)];if(cl.length===2)cl.sort((a,b)=>med(a)-med(b));
+   cl.forEach((c,i)=>{const last=c[c.length-1],h={...g,items:c,tag:cl.length===2?['Abschlag','Restgehalt'][i]:''};
+    if(ign.includes(ignKey(h))||Object.values(S.dauer).some(d=>(d.konto||kontoNames()[0])===g.konto&&d.typ==='ein'&&nameKey(d)===g.key&&(tagDiff(d.start,last.datum)<=6||Math.abs(d.betrag-last.betrag)<=last.betrag*0.15)))return;
+    out.push({g:h,intv:'1',last,next:occ({start:last.datum,intv:'1'},1),betrag:last.betrag,n:c.length})});continue}
   const gaps=g.items.slice(1).map((b,i)=>dayDiff(b.datum,g.items[i].datum)).sort((a,b)=>a-b),gap=gaps[Math.floor(gaps.length/2)];
   const intv=gap>=6&&gap<=8?'w':gap>=26&&gap<=35?'1':gap>=84&&gap<=97?'3':gap>=175&&gap<=190?'6':gap>=355&&gap<=375?'12':'';if(!intv)continue;
   const amts=g.items.map(b=>b.betrag).sort((a,b)=>a-b),med=amts[Math.floor(amts.length/2)];
@@ -875,15 +882,15 @@ function suggestions(){
 }
 function renderSugg(){
  const sg=suggestions();$('dsuggBox').classList.toggle('hidden',!sg.length);const nsal=sg.filter(x=>x.g.sal).length;
- $('dsugg').innerHTML=(nsal?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="salAll">Alle Gehälter monatlich anlegen (${nsal})</button></div>`:'')+sg.map((x,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(x.last.empf||x.last.kat)}</span><span class="badge">${RH[x.intv]}</span></div>
+ $('dsugg').innerHTML=(nsal?`<div class="tools" style="margin:6px 0 4px"><button class="btn" id="salAll">Alle Gehälter monatlich anlegen (${nsal})</button></div>`:'')+sg.map((x,i)=>`<div class="sg"><div><div class="t"><span class="tn">${esc(x.last.empf||x.last.kat)}</span><span class="badge">${RH[x.intv]}</span>${x.g.tag?'<span class="badge">'+x.g.tag+'</span>':''}</div>
   <div class="m">${x.n}× erkannt · zuletzt ${dDE(x.last.datum)} · ${esc(x.g.konto)}</div></div><b class="num ${x.g.typ==='ein'?'in':'out'}">${x.g.typ==='ein'?'+':'−'}${fmt(x.betrag)}</b>
   <div class="tools"><button class="btn" data-sg="${i}">Prüfen &amp; anlegen</button><button class="btn ghost" data-sgx="${i}">Ignorieren</button></div></div>`).join('');
  $('dsugg').onclick=async e=>{if(e.target.closest('#salAll')){e.target.closest('#salAll').disabled=true;let n=0;const ids=new Map(Object.entries(S.buch).map(([k,b])=>[b,k]));for(const x of sg.filter(x=>x.g.sal)){const did=uid();
-   await store.set('dauer',did,{typ:'ein',betrag:x.betrag,konto:x.g.konto,ziel:'',kat:'Gehalt',empf:x.last.empf||'',notiz:'',start:x.next,intv:'1',ende:'',bis:''});
+   await store.set('dauer',did,{typ:'ein',betrag:x.betrag,konto:x.g.konto,ziel:'',kat:'Gehalt',empf:x.last.empf||'',notiz:x.g.tag||'',start:x.next,intv:'1',ende:'',bis:''});
    const lid=ids.get(x.last);if(lid)await store.set('buch',lid,{...x.last,dauer:did});n++}
    autoBook();render();toast((n===1?'1 Gehalt als monatlichen Dauerauftrag':n+' Gehälter als monatliche Daueraufträge')+' angelegt. Antippen zum Bearbeiten.');return}
   const a=e.target.closest('[data-sg]'),x=e.target.closest('[data-sgx]');
-  if(a){const s=sg[+a.dataset.sg];openForm('d',null,{typ:s.g.typ,betrag:s.betrag,konto:s.g.konto,kat:s.last.kat,empf:s.last.empf,notiz:'',start:s.next,intv:s.intv});$('dTitle').textContent='Dauerauftrag prüfen & anlegen'}
+  if(a){const s=sg[+a.dataset.sg];openForm('d',null,{typ:s.g.typ,betrag:s.betrag,konto:s.g.konto,kat:s.last.kat,empf:s.last.empf,notiz:s.g.tag||'',start:s.next,intv:s.intv});$('dTitle').textContent='Dauerauftrag prüfen & anlegen'}
   if(x){const s=sg[+x.dataset.sgx];const l=ignored();l.push(ignKey(s.g));try{localStorage.setItem('hbIgnore',JSON.stringify(l))}catch(err){}renderSugg()}};
  return sg.length;
 }
@@ -895,7 +902,7 @@ const AMT=/^([-+−]?)\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?([-+SH])?$/;
 const DATE=/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})?$/;
 const SKIP=/kontostand|saldo|übertrag|uebertrag|summe|zwischensumme|neuer stand|alter stand|seite \d|blatt \d/i;
 const KAT=[[/rewe|edeka|aldi|lidl|netto|penny|kaufland|norma|globus|tegut|bäckerei|baeckerei|metzgerei|dm[- ]drogerie|rossmann/i,'Lebensmittel'],[/miete|vermiet|hausgeld|nebenkosten/i,'Miete & Wohnen'],[/stadtwerke|strom|gas\b|e\.on|eon |vattenfall|enbw|mvv/i,'Strom & Gas'],[/versicherung|insurance|lebensvers|huk|allianz|axa|ergo|devk|r\+v|generali|signal iduna/i,'Versicherungen'],[/tankstelle|aral|shell|esso|jet |total|deutsche bahn|db vertrieb|rnv|vrn|parken|kfz/i,'Auto & Mobilität'],[/telekom|vodafone|o2|telefonica|1&1|congstar|unitymedia/i,'Telefon & Internet'],[/netflix|spotify|disney|prime|apple\.com|google|youtube|dazn|sky /i,'Abos'],[/apotheke|arzt|zahnarzt|klinik|praxis/i,'Gesundheit'],[/zalando|h&m|c&a|primark|deichmann|vinted|kleid/i,'Kleidung'],[/restaurant|kino|lieferando|mcdonald|kfc|five guys|subway|burger|pizza|bar |café|cafe/i,'Freizeit'],[/sparplan|depot|sparen|tagesgeld/i,'Sparen']];
-const KAT_IN=[[/gehalt|lohn|bezüge|bezuege/i,'Gehalt'],[/kindergeld|familienkasse/i,'Kindergeld'],[/zins/i,'Zinsen'],[/erstattung|rückerstattung|gutschrift retoure|steuer/i,'Erstattung']];
+const KAT_IN=[[/gehalt|lohn(?!steuer)|abschlag|bezüge|bezuege/i,'Gehalt'],[/kindergeld|familienkasse/i,'Kindergeld'],[/zins/i,'Zinsen'],[/erstattung|rückerstattung|gutschrift retoure|steuer/i,'Erstattung']];
 const OUT_HINT=/lastschrift|kartenzahlung|abbuchung|überweisung an|dauerauftrag|entgelt|gebühr|bargeldauszahlung|geldautomat|girocard/i;
 const IN_HINT=/gutschrift|eingang|lohn|gehalt|zahlungseingang|überweisung von|bareinzahlung/i;
 let pdfLib=null;
@@ -1005,7 +1012,11 @@ function isDup(x,konto,file){
  x.fix=wrongId(x,konto);if(x.fix)return FIX+(x.sign==='ein'?'Ausgabe':'Einnahme')+' gebucht';
  {const h=impId(x,konto);if(S.buch[h])hits.add(h);if(S.buch[h]||Object.values(S.buch).some(b=>b.gegen===h))return 'schon importiert'}
  if(x.sign==='ein'&&Object.values(S.buch).some(b=>isInternal(b)&&b.ziel===konto&&Math.abs(b.betrag-x.betrag)<0.005&&dayDiff(b.datum,x.datum)<=4))return 'schon als Umbuchung gebucht?';
- if(Object.entries(S.buch).some(([id,b])=>id.startsWith('d_')&&(b.konto||kontoNames()[0])===konto&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=5&&nameKey(b).length>2&&nameKey(b)===nameKey(x)))return 'schon als Dauerauftrag gebucht?';
+ x.adj='';
+ {const d=Object.entries(S.buch).filter(([id,b])=>id.startsWith('d_')&&!b.gegen&&!hits.has(id)&&(b.konto||kontoNames()[0])===konto&&(b.typ==='ein')===(x.sign==='ein')&&dayDiff(b.datum,x.datum)<=5&&nameKey(b).length>2&&nameKey(b)===nameKey(x)).sort((p,q)=>Math.abs(p[1].betrag-x.betrag)-Math.abs(q[1].betrag-x.betrag))[0];
+  if(d){const[id,b]=d,diff=Math.abs(b.betrag-x.betrag);if(diff<0.005){hits.add(id);return 'schon als Dauerauftrag gebucht'}
+   // Schätzung aus dem Dauerauftrag durch den echten Betrag ersetzen, außer eine andere Zahlung passt genau
+   if(diff<=b.betrag*(b.kat==='Gehalt'?0.5:0.25)&&!file?.tx.some(y=>y!==x&&y.sign===x.sign&&Math.abs(y.betrag-b.betrag)<0.005&&dayDiff(y.datum,b.datum)<=5)){hits.add(id);x.adj=id;return 'ersetzt den geschätzten Betrag aus dem Dauerauftrag ('+fmt(b.betrag)+')'}}}
  // derselbe Zeitraum in einer anderen PDF (z. B. Umsatzliste und Kontoauszug)
  for(const g of imp.files){if(g===file)break;if(g.konto!==konto||x.datum<g.min||x.datum>g.max)continue;
   const y=g.tx.find(y=>!twin.has(y)&&y.sign===x.sign&&Math.abs(y.betrag-x.betrag)<0.005&&dayDiff(y.datum,x.datum)<=3);if(y){twin.add(y);return 'doppelt in den PDFs'}}
@@ -1035,7 +1046,7 @@ function renderImp(){
   const names=[...new Set([...kontoNames(),f.konto])];
   const head=`<div class="ifile"><b>${esc(f.name)}</b><span class="m">${[f.bank,f.iban&&('IBAN …'+f.iban.slice(-4)),f.tx.length+' Buchungen'].filter(Boolean).map(esc).join(' · ')}</span>
    <label class="f">Konto<select class="ikonto" data-f="${fi}">${names.map(k=>`<option${k===f.konto?' selected':''}>${esc(k)}</option>`).join('')}<option value="__new">+ Neues Konto anlegen …</option></select></label>${standInfo(f,fi)}</div>`;
-  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto,f);if(x.on===undefined)x.on=!d||!!x.fix;if(x.on){n++;seen.add(impKey(x,f.konto))}
+  const rows=f.tx.map((x,i)=>{const d=isDup(x,f.konto,f);if(x.on===undefined)x.on=!d||!!x.fix||!!x.adj;if(x.on){n++;seen.add(impKey(x,f.konto))}
    return `<div class="ir${x.on?'':' off'}" data-f="${fi}" data-i="${i}"><input type="checkbox" class="ion" ${x.on?'checked':''} aria-label="übernehmen"><div class="ib2"><input class="idesc" value="${esc(x.empf)}" aria-label="Beschreibung"><div class="m">${dDE(x.datum)}${d?' · <b class="out">'+d+'</b>':''}</div>
    <select class="ikat" aria-label="Kategorie">${cats(x.sign).map(c=>`<option${c===x.kat?' selected':''}>${esc(c)}</option>`).join('')}</select></div>
    <div class="ia"><select class="ityp" aria-label="Art"><option value="aus"${x.sign==='aus'?' selected':''}>Ausgabe</option><option value="ein"${x.sign==='ein'?' selected':''}>Einnahme</option></select><b class="num ${x.sign==='ein'?'in':'out'}">${x.sign==='ein'?'+':'−'}${fmt(x.betrag)}</b></div></div>`}).join('')||'<p class="empty">Keine Buchungen erkannt. Ist das ein Kontoauszug als Text-PDF (kein eingescanntes Bild)?</p>';
@@ -1065,15 +1076,17 @@ $('impFile').onchange=async e=>{const files=[...e.target.files];e.target.value='
  $('impInfo').textContent=out.length+(out.length>1?' Kontoauszüge':' Kontoauszug')+' · '+total+' Buchungen erkannt'+(bad.length?' · nicht lesbar: '+bad.join(', '):'');
  renderImp();$('impdlg').showModal()};
 $('impCancel').onclick=()=>$('impdlg').close();
-$('impfrm').addEventListener('submit',async e=>{e.preventDefault();let n=0,nfix=0;const per={};
+$('impfrm').addEventListener('submit',async e=>{e.preventDefault();let n=0,nfix=0,nadj=0;const per={};
  try{for(const f of imp.files){for(const x of f.tx){if(!x.on)continue;
     if(x.fix&&S.buch[x.fix]){const b=S.buch[x.fix];await store.set('buch',x.fix,{...b,typ:x.sign,kat:x.kat});nfix++;continue}
+    if(x.adj&&S.buch[x.adj]){const b=S.buch[x.adj],d=S.dauer[b.dauer];await store.set('buch',x.adj,{...b,betrag:x.betrag,datum:x.datum,gegen:impId(x,f.konto)});
+     if(d&&b.kat==='Gehalt'&&!Object.values(S.buch).some(o=>o.dauer===b.dauer&&o.datum>x.datum))await store.set('dauer',b.dauer,{...d,betrag:x.betrag});nadj++;continue}
     await store.set('buch',impId(x,f.konto),{typ:x.sign,betrag:x.betrag,datum:x.datum,konto:f.konto,ziel:'',kat:x.kat,empf:x.empf.trim(),notiz:'Import Kontoauszug'});n++;per[f.konto]=(per[f.konto]||0)+1}}
   const ib={...(S.meta.iban||{})};let ch=false;for(const f of imp.files)if(f.iban&&ib[f.iban]!==f.konto){ib[f.iban]=f.konto;ch=true}
   if(ch){const m={...S.meta,iban:ib};await store.meta(m);S.meta=m}
   const st=await applyStand();
   await learn(imp.files.flatMap(f=>f.tx.filter(x=>x.on&&x.km).map(x=>[x.empf,x.sign,x.kat])));
-  $('impdlg').close();render();{const nu=transfers().length,ns=renderSugg();toast([n||!nfix&&!st.length?n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', '):'',nfix?nfix+' korrigiert':'',st.length?'Kontostand gesetzt: '+st.join(', '):''].filter(Boolean).join(' · ')+(ns?' · '+ns+(ns===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' erkannt (Reiter Dauer)':'')+(nu?' · '+nu+(nu===1?' mögliche Umbuchung':' mögliche Umbuchungen')+' (Reiter Buchungen)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
+  $('impdlg').close();render();{const nu=transfers().length,ns=renderSugg();toast([n||!nfix&&!nadj&&!st.length?n+' Buchungen übernommen: '+Object.entries(per).map(([k,v])=>k+' '+v).join(', '):'',nfix?nfix+' korrigiert':'',nadj?nadj+(nadj===1?' Betrag aktualisiert':' Beträge aktualisiert'):'',st.length?'Kontostand gesetzt: '+st.join(', '):''].filter(Boolean).join(' · ')+(ns?' · '+ns+(ns===1?' wiederkehrende Zahlung':' wiederkehrende Zahlungen')+' erkannt (Reiter Dauer)':'')+(nu?' · '+nu+(nu===1?' mögliche Umbuchung':' mögliche Umbuchungen')+' (Reiter Buchungen)':''))}}catch(err){toast('Speichern fehlgeschlagen: '+(err?.message||err))}});
 
 /* ---------- Berichte ---------- */
 const QN=['1. Quartal','2. Quartal','3. Quartal','4. Quartal'];
